@@ -1,0 +1,23 @@
+# Magic Download v1.47
+
+**免费 · 多线程 · 视频下载工具** —— 支持 YouTube / B站等视频站点解析、任意 HTTP(S) 直链多线程加速、内置浏览器扩展，以及可调透明度的 Apple 液态玻璃界面与四语切换。
+
+## 安装
+
+**方式一：安装包（推荐）**
+
+双击 `Magic-Download-安装包-v1.47.exe` → 点「是」确认 → 自动安装并启动。
+
+- 程序位置：`%LOCALAPPDATA%\Magic Download`（无需管理员权限）
+- 配置与历史位置：`%APPDATA%\Magic Download`（升级覆盖安装自动迁移并保留配置，卸载时可选保留）
+- 卸载：系统「设置 → 应用 → Magic Download → 卸载」，或运行安装目录内的 `Uninstall-Magic-Download.bat`
+
+**方式二：便携版（免安装）**
+
+直接运行 `app\Magic Download.exe` 即可（若被环境变量 `ELECTRON_RUN_AS_NODE` 干扰，请运行 `app\Launch-Magic-Download.bat`）。
+
+## 重新打包
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\repack-installer.ps1
+```

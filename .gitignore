@@ -1,0 +1,50 @@
+# Android local secrets & build artifacts
+android/local.properties
+android/cloud-sync.local.properties
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+
+# Cloud Sync server secrets & runtime data
+cloud-sync-server/.env
+cloud-sync-server/data/
+cloud-sync-server/node_modules/
+
+# Signing keys & build outputs
+*.keystore
+*.jks
+*.apk
+
+# Prebuilt Windows Electron shell (exceeds GitHub 100 MB limit; source lives in app/resources/app/)
+app/Magic Download.exe
+app/*.dll
+app/*.pak
+app/icudtl.dat
+app/locales/
+app/resources/default_app.asar
+app/snapshot_blob.bin
+app/v8_context_snapshot.bin
+app/LICENSES.chromium.html
+app/LICENSE
+app/version
+app/vk_swiftshader_icd.json
+
+# Desktop bundled binaries, node_modules, build & runtime data
+app/resources/app/bin/
+app/resources/app/node_modules/
+app/resources/app/dist-mac/
+app/resources/app/build/
+app/resources/app/yt-dlp-cache/
+app/resources/app/info-json-cache/
+cookies.txt
+cookies.sanitized.txt
+cookie-meta.json
+settings.json
+history.json
+pending-tasks.json
+backend.log
+
+# OS junk
+.DS_Store
+Thumbs.db

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Microsoft YaHei", sans-serif;
+      width: 344px; margin: 0; padding: 12px;
+      background: #0f0f12; color: #f5f5f7; font-size: 12.5px;
+    }
+    .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 6px; }
+    .head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .head img { width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0; }
+    .head h3 { margin: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .head-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .lang-sel {
+      padding: 3px 8px; border-radius: 999px; font-size: 11px; cursor: pointer;
+      background: rgba(255,255,255,.07); color: #f5f5f7;
+      border: 1px solid rgba(255,255,255,.11); outline: none;
+    }
+    .lang-sel:focus { border-color: #0a84ff; }
+    .lang-sel option { background: #19191e; color: #f5f5f7; }
+    .conn-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 8px; border-radius: 999px; font-size: 11px;
+      background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.10);
+      color: #8e8e93; white-space: nowrap;
+    }
+    .conn-dot { width: 6.5px; height: 6.5px; border-radius: 50%; background: #8e8e93; }
+    .conn-pill.on { color: #30d158; border-color: rgba(48,209,88,.34); }
+    .conn-pill.on .conn-dot { background: #30d158; }
+    .conn-pill.off { color: #ff453a; border-color: rgba(255,69,58,.34); }
+    .conn-pill.off .conn-dot { background: #ff453a; }
+    .card {
+      background: rgba(25,25,30,.94); border: 1px solid rgba(255,255,255,.085);
+      border-radius: 13px; padding: 9px 11px; margin-bottom: 8px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.07);
+    }
+    .card-title { font-size: 12px; font-weight: 600; color: #f5f5f7; margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between; }
+    .site-meta { font-size: 11.5px; color: #8e8e93; margin-bottom: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .site-msg { font-size: 11px; min-height: 15px; margin-top: 6px; color: #8e8e93; }
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 0; cursor: pointer;
+    }
+    .toggle-row span { font-size: 12px; color: #e5e5ea; }
+    label.field { display: block; color: #8e8e93; font-size: 11px; margin-bottom: 4px; }
+    input[type="text"], input[type="number"] {
+      width: 100%; box-sizing: border-box; padding: 6px 9px;
+      border-radius: 8px; border: 1px solid rgba(255,255,255,.10);
+      background: #232329; color: #f5f5f7; font-size: 12px; outline: none;
+    }
+    input:focus { border-color: #0a84ff; }
+    .btns { display: flex; gap: 6px; margin-top: 8px; }
+    .btn {
+      flex: 1; padding: 6px 8px; border-radius: 999px;
+      border: 1px solid rgba(255,255,255,.12);
+      background: rgba(255,255,255,.07);
+      color: #f5f5f7; cursor: pointer; font-size: 11.5px; font-weight: 500; white-space: nowrap;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.14);
+      transition: transform .13s ease, background .15s ease, border-color .15s ease;
+    }
+    .btn-primary {
+      position: relative; overflow: hidden;
+      background: linear-gradient(180deg, rgba(54,156,255,.94) 0%, rgba(10,132,255,.92) 52%, rgba(0,102,224,.97) 100%);
+      border: 1px solid rgba(255,255,255,.36);
+      color: #fff; font-weight: 600;
+      text-shadow: 0 1px 1.5px rgba(0,20,56,.28);
+      box-shadow: inset 0 1.5px 0 rgba(255,255,255,.55), inset 0 -1px 1.5px rgba(0,32,86,.28), 0 4px 12px rgba(10,132,255,.28);
+    }
+    .btn:hover:not(:disabled) { background: rgba(255,255,255,.13); border-color: rgba(255,255,255,.22); transform: translateY(-0.5px); }
+    .btn-primary:hover:not(:disabled) { background: linear-gradient(180deg, rgba(64,166,255,.98), rgba(10,132,255,.96)); border-color: rgba(255,255,255,.54); box-shadow: inset 0 1.5px 0 rgba(255,255,255,.70), 0 6px 16px rgba(10,132,255,.40); }
+    .btn:active:not(:disabled) { transform: scale(.965); }
+    .btn:disabled { opacity: .48; cursor: not-allowed; }
+    .status { font-size: 11.5px; line-height: 1.5; color: #8e8e93; margin-bottom: 0; }
+    .ok { color: #30d158; }
+    .warn { color: #ff9f0a; }
+    .err { color: #ff453a; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div class="head-left">
+      <img src="icon48.png" alt="" />
+      <h3 id="appTitleEl">Magic Download</h3>
+    </div>
+    <div class="head-right">
+      <select id="extLangSelect" class="lang-sel" title="Language">
+        <option value="auto" id="optLangAuto">跟随客户端</option>
+        <option value="zh-CN">中文</option>
+        <option value="en">English</option>
+        <option value="ko">한국어</option>
+        <option value="ja">日本語</option>
+      </select>
+      <span class="conn-pill" id="connPill"><span class="conn-dot"></span><span id="connText">检测中</span></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span id="siteCardTitle">🍪 当前网站 Cookie（内置 Get cookies.txt）</span>
+    </div>
+    <div class="site-meta" id="siteMeta">正在读取当前标签页…</div>
+    <div class="btns" style="margin-top:0">
+      <button class="btn btn-primary" id="siteImportBtn" disabled>导入到魔法下载</button>
+      <button class="btn" id="siteCopyBtn" disabled>复制 txt</button>
+      <button class="btn" id="siteExportBtn" disabled>导出文件</button>
+    </div>
+    <div class="site-msg" id="siteCookieMsg"></div>
+  </div>
+
+  <div class="card">
+    <label class="toggle-row">
+      <span id="lblIntercept">接管浏览器下载（多线程加速）</span>
+      <input type="checkbox" id="interceptEnabled" />
+    </label>
+    <label class="toggle-row">
+      <span id="lblCookieSync">自动同步 YouTube / B站 Cookie</span>
+      <input type="checkbox" id="cookieSyncEnabled" />
+    </label>
+    <label class="toggle-row">
+      <span id="lblFloating">视频页显示液态玻璃悬浮条</span>
+      <input type="checkbox" id="floatingBtnEnabled" />
+    </label>
+  </div>
+
+  <div class="card">
+    <label class="field" for="targetUrl" id="lblTargetUrl">本地服务地址</label>
+    <input type="text" id="targetUrl" placeholder="http://127.0.0.1:3001" />
+    <label class="field" for="minSize" style="margin-top:6px" id="lblMinSize">最小接管文件大小（KB，0 表示全部）</label>
+    <input type="number" id="minSize" min="0" max="102400" placeholder="512" />
+    <div class="btns">
+      <button class="btn btn-primary" id="saveBtn">保存设置</button>
+      <button class="btn" id="syncBtn">同步 YT/B站</button>
+    </div>
+  </div>
+
+  <div class="card status" id="statusBox">读取状态中…</div>
+
+  <script src="i18n.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

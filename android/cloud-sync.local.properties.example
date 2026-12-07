@@ -1,0 +1,4 @@
+# 本机私有构建配置（请复制本文件为 cloud-sync.local.properties 并填入你自己的阿里云配置，切勿提交到 Git）
+# 编译 Android APK 时会自动把以下配置预置为客户端默认云端同步地址与密钥（安装后无需手动填写，且用户在设置页随时可改）
+cloudSyncUrl=
+cloudSyncToken=

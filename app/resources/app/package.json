@@ -1,0 +1,19 @@
+{
+  "name": "magic-download",
+  "productName": "Magic Download",
+  "version": "1.48.0",
+  "displayVersion": "1.48",
+  "description": "Magic Download 魔法下载器 — 免费多线程视频下载工具（YouTube + B站 + 任意直链），支持 Apple 液态玻璃界面与四语切换",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "start": "electron .",
+    "server": "node src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "electron": "^31.7.7"
+  }
+}

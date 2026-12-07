@@ -1,0 +1,17 @@
+[Unit]
+Description=Magic Download Cookie Cloud Sync Service
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/magic-cookie-sync
+Environment="PORT=8787"
+Environment="HOST=0.0.0.0"
+Environment="DATA_DIR=/opt/magic-cookie-sync/data"
+Environment="SYNC_TOKEN=REPLACE_WITH_YOUR_STRONG_RANDOM_TOKEN"
+ExecStart=/usr/bin/node /opt/magic-cookie-sync/server.mjs
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

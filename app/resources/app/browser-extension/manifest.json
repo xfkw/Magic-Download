@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Magic Download 魔法下载器助手",
+  "version": "1.47",
+  "description": "Magic Download 魔法下载器浏览器助手：Apple 液态玻璃悬浮选分辨率下载、下载接管、内置任意网站 cookies.txt 导出与四语同步。",
+  "permissions": [
+    "downloads",
+    "contextMenus",
+    "cookies",
+    "alarms",
+    "storage",
+    "notifications",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.youtube.com/*", "*://*.bilibili.com/*"],
+      "js": ["i18n.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Magic Download 魔法下载器助手",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
