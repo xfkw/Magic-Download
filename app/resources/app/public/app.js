@@ -2404,7 +2404,7 @@
   // ================= 关于软件（About）弹窗 =================
   const APP_META = window.ddAppMeta || {
     appName: 'Magic Download',
-    version: 'v1.48',
+    version: 'v1.49',
     platform: 'Windows',
     languagesDisplay: '简体中文 / English / 日本語 / 한국어',
     updateChannel: 'GitHub Releases',
@@ -2464,43 +2464,193 @@
     const noticeText = $('#aboutUpdateNoticeText');
     const noticeLink = $('#aboutNoticeReleasesLink');
     const checkBtn = $('#aboutCheckUpdateBtn');
-    if (checkBtn && notice) {
-      checkBtn.addEventListener('click', () => {
+    const installBtn = $('#aboutInstallUpdateBtn');
+    const progWrap = $('#aboutUpdateProgressWrap');
+    const progFill = $('#aboutUpdateProgressFill');
+    const progText = $('#aboutUpdateProgressText');
+
+    let latestUpdateMeta = null;
+    let updatePollTimer = null;
+
+    const formatBytesShort = (b) => {
+      const n = Number(b || 0);
+      if (n <= 0) return '0 MB';
+      return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    };
+
+    const setInstallBtnLabel = (key) => {
+      if (!installBtn) return;
+      const lbl = installBtn.querySelector('.btn-label') || installBtn;
+      lbl.textContent = t(key);
+    };
+
+    const stopUpdatePoll = () => {
+      if (updatePollTimer) {
+        clearInterval(updatePollTimer);
+        updatePollTimer = null;
+      }
+    };
+
+    const launchDownloadedInstaller = () => {
+      if (!installBtn) return;
+      installBtn.disabled = true;
+      apiFetch('/api/app/update/install', { method: 'POST' })
+        .then((r) => r.json())
+        .then((res) => {
+          if (res.error) {
+            if (noticeText) noticeText.textContent = t('aboutDownloadFailed', { err: res.error });
+          } else {
+            if (noticeText) noticeText.textContent = t('aboutLaunchingInstaller');
+            setInstallBtnLabel('aboutInstallNowBtn');
+          }
+        })
+        .catch((err) => {
+          if (noticeText) noticeText.textContent = t('aboutDownloadFailed', { err: err.message });
+        })
+        .finally(() => {
+          installBtn.disabled = false;
+        });
+    };
+
+    const pollUpdateStatus = () => {
+      apiFetch('/api/app/update/status')
+        .then((r) => r.json())
+        .then((st) => {
+          if (!st) return;
+          if (st.status === 'downloading') {
+            if (progWrap) progWrap.classList.remove('hidden');
+            const pct = Math.min(99, Math.max(0, Number(st.progress || 0)));
+            if (progFill) progFill.style.width = `${pct}%`;
+            if (progText) {
+              const tot = st.totalBytes > 0 ? ` / ${formatBytesShort(st.totalBytes)}` : '';
+              progText.textContent = `${pct}% · ${formatBytesShort(st.downloadedBytes)}${tot}`;
+            }
+            if (noticeText) noticeText.textContent = t('aboutDownloadingUpdate', { ver: st.version || '' });
+          } else if (st.status === 'ready') {
+            stopUpdatePoll();
+            if (progWrap) progWrap.classList.remove('hidden');
+            if (progFill) progFill.style.width = '100%';
+            if (progText) progText.textContent = `100% · ${formatBytesShort(st.downloadedBytes || st.totalBytes)}`;
+            if (noticeText) noticeText.textContent = t('aboutDownloadReady');
+            setInstallBtnLabel('aboutInstallNowBtn');
+            if (installBtn) {
+              installBtn.classList.remove('hidden');
+              installBtn.disabled = false;
+            }
+            launchDownloadedInstaller();
+          } else if (st.status === 'error') {
+            stopUpdatePoll();
+            if (noticeText) noticeText.textContent = t('aboutDownloadFailed', { err: st.error || 'error' });
+            setInstallBtnLabel('aboutInstallUpdateBtn');
+            if (installBtn) {
+              installBtn.classList.remove('hidden');
+              installBtn.disabled = false;
+            }
+          }
+        })
+        .catch(() => {});
+    };
+
+    if (installBtn) {
+      installBtn.addEventListener('click', () => {
+        if (!latestUpdateMeta || !latestUpdateMeta.downloadUrl) return;
+        installBtn.disabled = true;
+        if (progWrap) progWrap.classList.remove('hidden');
+        if (progFill) progFill.style.width = '0%';
+        if (progText) progText.textContent = '0%';
+        if (noticeText) noticeText.textContent = t('aboutDownloadingUpdate', { ver: latestUpdateMeta.latestVersion || '' });
+        apiFetch('/api/app/update/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            downloadUrl: latestUpdateMeta.downloadUrl,
+            assetName: latestUpdateMeta.assetName,
+            version: latestUpdateMeta.latestVersion,
+            totalBytes: latestUpdateMeta.assetSize || 0,
+          }),
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            if (res.error) {
+              if (noticeText) noticeText.textContent = t('aboutDownloadFailed', { err: res.error });
+              installBtn.disabled = false;
+              return;
+            }
+            if (res.alreadyReady) {
+              launchDownloadedInstaller();
+              return;
+            }
+            stopUpdatePoll();
+            updatePollTimer = setInterval(pollUpdateStatus, 500);
+            pollUpdateStatus();
+          })
+          .catch((err) => {
+            if (noticeText) noticeText.textContent = t('aboutDownloadFailed', { err: err.message });
+            installBtn.disabled = false;
+          });
+      });
+    }
+
+    const runCheckUpdate = (silent = false) => {
+      if (!notice) return;
+      if (!silent) {
         notice.classList.remove('hidden');
         if (noticeText) noticeText.textContent = t('aboutCheckingUpdate');
-        checkBtn.disabled = true;
-        fetch('/api/app/check-update')
-          .then((r) => r.json())
-          .then((d) => {
-            if (noticeLink && d.releaseUrl) noticeLink.href = d.releaseUrl;
+        if (checkBtn) checkBtn.disabled = true;
+      }
+      apiFetch('/api/app/check-update')
+        .then((r) => r.json())
+        .then((d) => {
+          if (noticeLink && d.releaseUrl) noticeLink.href = d.releaseUrl;
+          if (d.ok && d.hasUpdate) {
+            latestUpdateMeta = d;
+            if (aboutBtn) aboutBtn.classList.add('has-update');
+            if (sidebarAboutBtn) sidebarAboutBtn.classList.add('has-update');
+            notice.classList.remove('hidden');
+            if (noticeText) noticeText.textContent = t('aboutUpdateAvailable', { latest: d.latestVersion, current: d.currentVersion });
+            if (installBtn && d.downloadUrl) {
+              setInstallBtnLabel('aboutInstallUpdateBtn');
+              installBtn.classList.remove('hidden');
+              installBtn.disabled = false;
+            }
+          } else if (!silent) {
+            latestUpdateMeta = null;
+            if (aboutBtn) aboutBtn.classList.remove('has-update');
+            if (sidebarAboutBtn) sidebarAboutBtn.classList.remove('has-update');
+            if (installBtn) installBtn.classList.add('hidden');
+            if (progWrap) progWrap.classList.add('hidden');
             if (!noticeText) return;
-            if (d.ok && d.hasUpdate) {
-              noticeText.textContent = t('aboutUpdateAvailable', { latest: d.latestVersion, current: d.currentVersion });
-            } else if (d.ok) {
+            if (d.ok) {
               noticeText.textContent = t('aboutUpdateLatest', { current: d.currentVersion });
             } else if (d.reason === 'no_release') {
               noticeText.textContent = t('aboutUpdateNoRelease', { current: d.currentVersion });
             } else {
               noticeText.textContent = t('aboutUpdateFailed');
             }
-          })
-          .catch(() => {
-            if (noticeText) noticeText.textContent = t('aboutUpdateFailed');
-          })
-          .finally(() => {
-            checkBtn.disabled = false;
-          });
-      });
+          }
+        })
+        .catch(() => {
+          if (!silent && noticeText) noticeText.textContent = t('aboutUpdateFailed');
+        })
+        .finally(() => {
+          if (!silent && checkBtn) checkBtn.disabled = false;
+        });
+    };
+
+    if (checkBtn && notice) {
+      checkBtn.addEventListener('click', () => runCheckUpdate(false));
     }
 
     const openAbout = () => {
       if (!aboutModal) return;
-      if (notice) notice.classList.add('hidden');
+      if (notice && !latestUpdateMeta) notice.classList.add('hidden');
       refreshAboutText();
       aboutModal.classList.remove('hidden');
     };
     if (aboutBtn) aboutBtn.addEventListener('click', openAbout);
     if (sidebarAboutBtn) sidebarAboutBtn.addEventListener('click', openAbout);
+
+    setTimeout(() => runCheckUpdate(true), 4000);
   }
 
   // ================= 初始化 =================

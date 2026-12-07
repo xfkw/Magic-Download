@@ -1,4 +1,4 @@
-# Magic Download 魔法下载器 (v1.48)
+# Magic Download 魔法下载器 (v1.49)
 
 **免费 · 多线程 · 全平台视频与直链下载工具**（支持 **Windows / macOS / Android**），集成 Apple 液态玻璃主题、四国语言界面、浏览器扩展接管，以及基于 `AES-256-GCM` 端到端加密的自托管云端 Cookie 同步能力。
 
@@ -37,6 +37,10 @@
 - **零信任服务端存储**：采用与同步口令绑定的 `SHA-256` 派生密钥 + `AES-256-GCM` 端到端加密；云端仅存储密文 Blob，服务端无法读取您的 Cookie 明文。
 - **隐私构建隔离**：安卓端私有云地址与同步口令通过 `android/cloud-sync.local.properties`（已被 `.gitignore` 忽略）注入，源码仓库不包含任何个人凭证。
 
+### 6. 全端应用内一键在线升级
+- **PC 桌面端（Windows / macOS）**：启动自动静默检测新版本并点亮「关于」提示红点；「关于 → 检查更新」接入代理与 GitHub Redirect 回退，支持**应用内一键多线程下载安装包（实时进度条）并直接拉起安装程序**，覆盖升级自动保留本地配置与历史。
+- **原生安卓端**：启动静默检测与「关于 → 检查更新」；自动识别真机 `arm64-v8a` 或模拟器 `x86_64` / `universal` 架构，支持代理与国内镜像加速下载 APK 并调用系统安装器一键覆盖升级。
+
 ---
 
 ## 快速下载与安装
@@ -45,9 +49,9 @@
 
 | 平台 | 文件名 | 说明 |
 | --- | --- | --- |
-| **Windows (x64)** | `Magic-Download-Windows-v1.48-Setup.exe` | 一键自解压安装包，自动安装到 `%LOCALAPPDATA%\Magic Download`（无需管理员权限），升级自动迁移并保留本地配置与历史记录 |
-| **Android 真机（推荐）** | `Magic-Download-Android-v1.48-arm64.apk` | 适用绝大多数现代安卓手机（仅含 `arm64-v8a`，体积更小） |
-| **Android 模拟器 / 全架构** | `Magic-Download-Android-v1.48-universal.apk` | 包含全架构二进制，兼容雷电 / MuMu / BlueStacks 等 `x86_64` 模拟器及所有安卓真机 |
+| **Windows (x64)** | `Magic-Download-Windows-v1.49-Setup.exe` | 一键自解压安装包，自动安装到 `%LOCALAPPDATA%\Magic Download`（无需管理员权限），升级自动迁移并保留本地配置与历史记录 |
+| **Android 真机（推荐）** | `Magic-Download-Android-v1.49-arm64.apk` | 适用绝大多数现代安卓手机（仅含 `arm64-v8a`，体积更小） |
+| **Android 模拟器 / 全架构** | `Magic-Download-Android-v1.49-universal.apk` | 包含全架构二进制，兼容雷电 / MuMu / BlueStacks 等 `x86_64` 模拟器及所有安卓真机 |
 | **macOS** | 见 [MACOS-BUILD.md](MACOS-BUILD.md) | 支持通过 GitHub Actions 云端自动构建 Apple Silicon (`arm64`) 与 Intel (`x64`) `.dmg` / `.zip` |
 
 > **Windows 卸载方式**：系统「设置 → 应用 → Magic Download → 卸载」，或运行安装目录下的 `Uninstall-Magic-Download.bat`。

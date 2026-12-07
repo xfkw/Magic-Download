@@ -5,6 +5,7 @@ import { promisify } from 'util';
 import {
   createReadStream, createWriteStream, existsSync, unlinkSync, mkdirSync,
   statSync, writeFileSync, readFileSync, readdirSync, copyFileSync, renameSync, rmSync, chmodSync,
+  openSync, readSync, closeSync,
 } from 'fs';
 import { readdir, stat as statAsync } from 'fs/promises';
 import { join, dirname, resolve, basename, sep, extname } from 'path';
@@ -3172,48 +3173,381 @@ app.post('/api/media/process', requireAuth, async (req, res) => {
   }
 });
 
+const APP_UPDATE_DIR = join(tmpdir(), 'magic-download-updates');
+const ALLOWED_UPDATE_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
+
+let appUpdateState = {
+  status: 'idle', // idle | downloading | ready | error
+  progress: 0,
+  downloadedBytes: 0,
+  totalBytes: 0,
+  filePath: '',
+  assetName: '',
+  version: '',
+  error: '',
+};
+
+async function curlText(url, { proxy = '', timeoutMs = 8000, headers = {}, effectiveUrlOnly = false } = {}) {
+  const curlBin = IS_WIN ? 'curl.exe' : 'curl';
+  const maxSec = Math.max(3, Math.ceil(timeoutMs / 1000));
+  const args = ['-fsSL', '--max-time', String(maxSec)];
+  if (proxy) args.push('-x', proxy);
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (v != null && String(v).trim()) args.push('-H', `${k}: ${v}`);
+  }
+  if (effectiveUrlOnly) {
+    args.push('-I', '-o', IS_WIN ? 'NUL' : '/dev/null', '-w', '%{url_effective}');
+  }
+  args.push(url);
+  const { stdout } = await execFileAsync(curlBin, args, { env: spawnEnv, timeout: timeoutMs + 2000, windowsHide: true });
+  return String(stdout || '').trim();
+}
+
+function pickDesktopReleaseAsset(assets) {
+  const list = Array.isArray(assets) ? assets : [];
+  const valid = list.filter((a) => a && a.name && a.browser_download_url);
+  let chosen = null;
+  if (IS_WIN) {
+    chosen = valid.find((a) => /windows.*setup.*\.exe$/i.test(a.name))
+      || valid.find((a) => /Magic-Download.*\.exe$/i.test(a.name))
+      || valid.find((a) => /\.exe$/i.test(a.name));
+  } else if (IS_MAC) {
+    const isArm = process.arch === 'arm64';
+    chosen = valid.find((a) => (isArm ? /arm64\.dmg$/i : /(x64|amd64|intel)\.dmg$/i).test(a.name))
+      || valid.find((a) => /\.dmg$/i.test(a.name))
+      || valid.find((a) => /\.zip$/i.test(a.name));
+  }
+  if (!chosen) return { assetName: '', assetSize: 0, downloadUrl: '' };
+  return {
+    assetName: String(chosen.name || ''),
+    assetSize: Number(chosen.size || 0) || 0,
+    downloadUrl: String(chosen.browser_download_url || ''),
+  };
+}
+
+function buildSynthesizedDesktopAsset(tag) {
+  const cleanTag = /^v/i.test(tag) ? tag : `v${tag}`;
+  if (IS_WIN) {
+    const name = `Magic-Download-Windows-${cleanTag}-Setup.exe`;
+    return {
+      assetName: name,
+      assetSize: 0,
+      downloadUrl: `https://github.com/xfkw/Magic-Download/releases/download/${cleanTag}/${name}`,
+    };
+  }
+  if (IS_MAC) {
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const rawVer = cleanTag.replace(/^v/i, '');
+    const ver3 = /^\d+\.\d+$/.test(rawVer) ? `${rawVer}.0` : rawVer;
+    const name = `Magic-Download-v${ver3}-mac-${arch}.dmg`;
+    return {
+      assetName: name,
+      assetSize: 0,
+      downloadUrl: `https://github.com/xfkw/Magic-Download/releases/download/${cleanTag}/${name}`,
+    };
+  }
+  return { assetName: '', assetSize: 0, downloadUrl: '' };
+}
+
+function isAllowedUpdateUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    if (!ALLOWED_UPDATE_HOSTS.has(host)) return false;
+    if (host === 'github.com' && !u.pathname.startsWith('/xfkw/Magic-Download/releases/')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function verifyDownloadedUpdateFile(filePath, assetName) {
+  if (!existsSync(filePath)) return false;
+  const st = statSync(filePath);
+  if (st.size < 10 * 1024 * 1024) return false;
+  if (/\.exe$/i.test(assetName)) {
+    const fd = openSync(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(2);
+      const n = readSync(fd, buf, 0, 2, 0);
+      return n === 2 && buf[0] === 0x4d && buf[1] === 0x5a; // 'MZ'
+    } finally {
+      closeSync(fd);
+    }
+  }
+  return true;
+}
+
+function runCandidateUpdateDownload({ sourceUrl, proxy, destDir, partName, onProgress }) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const partPath = join(destDir, partName);
+    try { if (existsSync(partPath)) unlinkSync(partPath); } catch {}
+    const useAria2 = USE_BUNDLED && existsSync(ARIA2C_PATH);
+    let bin;
+    let args;
+    if (useAria2) {
+      bin = ARIA2C_PATH;
+      args = [
+        '--dir', destDir,
+        '--out', partName,
+        '--allow-overwrite=true',
+        '--file-allocation=none',
+        '--max-connection-per-server=4',
+        '--split=4',
+        '--connect-timeout=15',
+        '--timeout=60',
+        '--summary-interval=1',
+      ];
+      if (proxy) args.push(`--all-proxy=${proxy}`);
+      args.push(sourceUrl);
+    } else {
+      bin = IS_WIN ? 'curl.exe' : 'curl';
+      args = ['-fSL', '--max-time', '600', '--connect-timeout', '15', '-o', partPath];
+      if (proxy) args.push('-x', proxy);
+      args.push(sourceUrl);
+    }
+
+    const child = spawn(bin, args, { env: spawnEnv, windowsHide: true });
+    let stderrTail = '';
+    const parseChunk = (buf) => {
+      const text = buf.toString('utf8');
+      stderrTail = (stderrTail + text).slice(-600);
+      const pctMatch = text.match(/\((\d{1,3})%\)/);
+      if (pctMatch) {
+        const pct = Math.min(99, Math.max(0, parseInt(pctMatch[1], 10) || 0));
+        const curSize = existsSync(partPath) ? statSync(partPath).size : 0;
+        onProgress(pct, curSize);
+      }
+    };
+    child.stdout?.on('data', parseChunk);
+    child.stderr?.on('data', parseChunk);
+
+    const pollTimer = setInterval(() => {
+      try {
+        if (existsSync(partPath)) {
+          const curSize = statSync(partPath).size;
+          onProgress(null, curSize);
+        }
+      } catch {}
+    }, 450);
+
+    child.on('error', (err) => {
+      clearInterval(pollTimer);
+      rejectPromise(err);
+    });
+    child.on('close', (code) => {
+      clearInterval(pollTimer);
+      if (code === 0) resolvePromise();
+      else rejectPromise(new Error(`exit ${code}: ${stderrTail.trim().slice(0, 180)}`));
+    });
+  });
+}
+
+async function startDesktopUpdateDownload({ downloadUrl, assetName, version, totalBytes }) {
+  const safeName = basename(String(assetName || 'Magic-Download-Setup.exe')).replace(/[^A-Za-z0-9._-]/g, '_');
+  const partName = `${safeName}.part`;
+  const finalPath = join(APP_UPDATE_DIR, safeName);
+  mkdirSync(APP_UPDATE_DIR, { recursive: true });
+  try { if (existsSync(finalPath)) unlinkSync(finalPath); } catch {}
+
+  appUpdateState = {
+    status: 'downloading',
+    progress: 0,
+    downloadedBytes: 0,
+    totalBytes: Number(totalBytes || 0) || 0,
+    filePath: '',
+    assetName: safeName,
+    version: String(version || ''),
+    error: '',
+  };
+
+  const proxy = getProxyForUrl('https://github.com');
+  const candidates = [];
+  if (proxy) candidates.push({ sourceUrl: downloadUrl, proxy, label: 'proxy' });
+  candidates.push({ sourceUrl: downloadUrl, proxy: '', label: 'direct' });
+  candidates.push({ sourceUrl: `https://gh-proxy.com/${downloadUrl}`, proxy: '', label: 'gh-proxy' });
+  candidates.push({ sourceUrl: `https://ghfast.top/${downloadUrl}`, proxy: '', label: 'ghfast' });
+
+  let lastErr = 'All update download sources failed';
+  for (const cand of candidates) {
+    try {
+      await runCandidateUpdateDownload({
+        sourceUrl: cand.sourceUrl,
+        proxy: cand.proxy,
+        destDir: APP_UPDATE_DIR,
+        partName,
+        onProgress: (pct, bytes) => {
+          if (appUpdateState.status !== 'downloading') return;
+          if (bytes > 0) appUpdateState.downloadedBytes = bytes;
+          if (typeof pct === 'number') {
+            appUpdateState.progress = Math.max(appUpdateState.progress, pct);
+          } else if (appUpdateState.totalBytes > 0 && bytes > 0) {
+            appUpdateState.progress = Math.min(99, Math.round((bytes * 100) / appUpdateState.totalBytes));
+          }
+        },
+      });
+      const partPath = join(APP_UPDATE_DIR, partName);
+      if (!verifyDownloadedUpdateFile(partPath, safeName)) {
+        throw new Error('Downloaded installer failed verification');
+      }
+      renameSync(partPath, finalPath);
+      const finalSize = statSync(finalPath).size;
+      appUpdateState = {
+        ...appUpdateState,
+        status: 'ready',
+        progress: 100,
+        downloadedBytes: finalSize,
+        totalBytes: appUpdateState.totalBytes || finalSize,
+        filePath: finalPath,
+        error: '',
+      };
+      pushDiagLog('info', `app update ready (${cand.label}): ${finalPath}`);
+      return;
+    } catch (err) {
+      lastErr = `${cand.label}: ${err?.message || err}`;
+      pushDiagLog('warn', `app update candidate failed: ${lastErr}`);
+      try { unlinkSync(join(APP_UPDATE_DIR, partName)); } catch {}
+    }
+  }
+
+  appUpdateState = {
+    ...appUpdateState,
+    status: 'error',
+    error: lastErr,
+  };
+}
+
 app.get('/api/app/check-update', async (_req, res) => {
   const currentRaw = readPackageVersionRaw();
   const currentVersion = `v${currentRaw}`;
   const releasesFallback = 'https://github.com/xfkw/Magic-Download/releases';
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 6000);
+  const apiUrl = 'https://api.github.com/repos/xfkw/Magic-Download/releases/latest';
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': `Magic-Download/${currentRaw}`,
+  };
+  const proxy = getProxyForUrl(apiUrl);
+
+  const apiProxies = [];
+  if (proxy) apiProxies.push(proxy);
+  apiProxies.push('');
+
+  for (const px of apiProxies) {
+    try {
+      const body = await curlText(apiUrl, { proxy: px, timeoutMs: 7000, headers });
+      const j = JSON.parse(body);
+      const tag = String(j?.tag_name || '').trim();
+      if (!tag) continue;
+      const latestVersion = /^v/i.test(tag) ? tag : `v${tag}`;
+      const hasUpdate = compareSemverish(latestVersion, currentRaw) > 0;
+      const asset = pickDesktopReleaseAsset(j?.assets);
+      return res.json({
+        ok: true,
+        currentVersion,
+        latestVersion,
+        hasUpdate,
+        releaseUrl: j?.html_url || releasesFallback,
+        publishedAt: j?.published_at || '',
+        releaseNotes: String(j?.body || '').slice(0, 300),
+        assetName: asset.assetName,
+        assetSize: asset.assetSize,
+        downloadUrl: asset.downloadUrl,
+        canAutoInstall: Boolean(asset.downloadUrl),
+      });
+    } catch (err) {
+      pushDiagLog('warn', `check-update api (${px ? 'proxy' : 'direct'}): ${err?.message || err}`);
+    }
+  }
+
+  // Fallback via GitHub /releases/latest HTTP redirect (bypasses API rate-limit)
+  const webLatestUrl = 'https://github.com/xfkw/Magic-Download/releases/latest';
+  const redirectCandidates = [];
+  if (proxy) redirectCandidates.push({ url: webLatestUrl, proxy });
+  redirectCandidates.push({ url: webLatestUrl, proxy: '' });
+  redirectCandidates.push({ url: `https://gh-proxy.com/${webLatestUrl}`, proxy: '' });
+
+  for (const cand of redirectCandidates) {
+    try {
+      const effUrl = await curlText(cand.url, { proxy: cand.proxy, timeoutMs: 8000, headers: { 'User-Agent': `Magic-Download/${currentRaw}` }, effectiveUrlOnly: true });
+      const m = effUrl.match(/\/releases\/tag\/(v?[\d.]+)/i);
+      if (m) {
+        const rawTag = m[1];
+        const latestVersion = /^v/i.test(rawTag) ? rawTag : `v${rawTag}`;
+        const hasUpdate = compareSemverish(latestVersion, currentRaw) > 0;
+        const synth = buildSynthesizedDesktopAsset(latestVersion);
+        return res.json({
+          ok: true,
+          currentVersion,
+          latestVersion,
+          hasUpdate,
+          releaseUrl: `https://github.com/xfkw/Magic-Download/releases/tag/${latestVersion}`,
+          publishedAt: '',
+          releaseNotes: '',
+          assetName: synth.assetName,
+          assetSize: 0,
+          downloadUrl: synth.downloadUrl,
+          canAutoInstall: Boolean(synth.downloadUrl),
+        });
+      }
+    } catch {}
+  }
+
+  return res.json({ ok: false, reason: 'network', currentVersion, releaseUrl: releasesFallback, message: 'Unable to reach GitHub Releases' });
+});
+
+app.get('/api/app/update/status', (_req, res) => {
+  res.json({ ...appUpdateState });
+});
+
+app.post('/api/app/update/download', requireAuth, (req, res) => {
+  const { downloadUrl, assetName, version, totalBytes } = req.body || {};
+  if (!isAllowedUpdateUrl(downloadUrl)) {
+    return res.status(400).json({ error: '无效或不受信任的更新下载地址' });
+  }
+  const cleanName = basename(String(assetName || 'Magic-Download-Setup.exe')).replace(/[^A-Za-z0-9._-]/g, '_');
+  if (!/\.(exe|dmg|zip)$/i.test(cleanName)) {
+    return res.status(400).json({ error: '不支持的安装包格式' });
+  }
+  if (appUpdateState.status === 'downloading') {
+    return res.json({ ok: true, alreadyDownloading: true, state: { ...appUpdateState } });
+  }
+  if (
+    appUpdateState.status === 'ready'
+    && appUpdateState.version === String(version || '')
+    && appUpdateState.assetName === cleanName
+    && existsSync(appUpdateState.filePath)
+  ) {
+    return res.json({ ok: true, alreadyReady: true, state: { ...appUpdateState } });
+  }
+
+  startDesktopUpdateDownload({ downloadUrl, assetName: cleanName, version, totalBytes });
+  res.json({ ok: true, state: { ...appUpdateState } });
+});
+
+app.post('/api/app/update/install', requireAuth, (_req, res) => {
+  if (appUpdateState.status !== 'ready' || !appUpdateState.filePath || !existsSync(appUpdateState.filePath)) {
+    return res.status(400).json({ error: '更新安装包尚未准备就绪' });
+  }
   try {
-    const r = await fetch('https://api.github.com/repos/xfkw/Magic-Download/releases/latest', {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': `Magic-Download/${currentRaw}`,
-      },
-      signal: ac.signal,
-    });
-    if (r.status === 404) {
-      return res.json({ ok: false, reason: 'no_release', currentVersion, releaseUrl: releasesFallback });
+    if (IS_WIN) {
+      const child = spawn(appUpdateState.filePath, [], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+        env: cleanEnv,
+      });
+      child.unref();
+    } else {
+      openPathInOS(appUpdateState.filePath, { env: cleanEnv });
     }
-    if (!r.ok) {
-      pushDiagLog('warn', `check-update HTTP ${r.status}`);
-      return res.json({ ok: false, reason: 'network', currentVersion, releaseUrl: releasesFallback, message: `HTTP ${r.status}` });
-    }
-    const j = await r.json();
-    const tag = String(j?.tag_name || '').trim();
-    if (!tag) {
-      return res.json({ ok: false, reason: 'no_release', currentVersion, releaseUrl: releasesFallback });
-    }
-    const latestVersion = /^v/i.test(tag) ? tag : `v${tag}`;
-    const hasUpdate = compareSemverish(latestVersion, currentRaw) > 0;
-    res.json({
-      ok: true,
-      currentVersion,
-      latestVersion,
-      hasUpdate,
-      releaseUrl: j?.html_url || releasesFallback,
-      publishedAt: j?.published_at || '',
-      releaseNotes: String(j?.body || '').slice(0, 300),
-    });
+    res.json({ ok: true, launched: true, filePath: appUpdateState.filePath });
   } catch (err) {
-    pushDiagLog('warn', `check-update error: ${err?.message || err}`);
-    res.json({ ok: false, reason: 'network', currentVersion, releaseUrl: releasesFallback, message: String(err?.message || err) });
-  } finally {
-    clearTimeout(timer);
+    res.status(500).json({ error: '启动安装程序失败：' + (err?.message || err) });
   }
 });
 

@@ -13,7 +13,7 @@
     <div class="brand">
       <img class="logo-img" src="./icon.png" alt="Magic Download" />
       <div class="brand-text">
-        <span class="brand-name"><span data-i18n="brandName">Magic Download 魔法下载器</span> <span id="brandVerBadge" class="ver-badge">v1.48</span></span>
+        <span class="brand-name"><span data-i18n="brandName">Magic Download 魔法下载器</span> <span id="brandVerBadge" class="ver-badge">v1.49</span></span>
         <span class="brand-sub" data-i18n="brandSub">免费 · 多线程 · 视频下载工具</span>
       </div>
     </div>
@@ -751,11 +751,22 @@
           </div>
         </div>
         <div id="aboutUpdateNotice" class="about-update-notice hidden">
-          <p id="aboutUpdateNoticeText" data-i18n="aboutUpdatePendingMsg">自动版本检测功能开发中，后续将接入 GitHub Releases。当前可直接前往 Releases 页面查看最新版本。</p>
-          <a id="aboutNoticeReleasesLink" class="about-ext-link" href="#" rel="noopener noreferrer">
-            <span data-i18n="aboutOpenReleasesLink">前往 GitHub Releases</span>
-            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          </a>
+          <p id="aboutUpdateNoticeText" data-i18n="aboutUpdatePendingMsg">正在检查版本信息…</p>
+          <div id="aboutUpdateProgressWrap" class="about-update-progress hidden">
+            <div class="about-update-bar">
+              <div id="aboutUpdateProgressFill" class="about-update-bar-fill"></div>
+            </div>
+            <div id="aboutUpdateProgressText" class="about-update-progress-text">0%</div>
+          </div>
+          <div id="aboutUpdateActions" class="about-update-actions">
+            <button id="aboutInstallUpdateBtn" class="btn btn-sm btn-primary btn-liquid-glass hidden" type="button">
+              <span class="btn-label" data-i18n="aboutInstallUpdateBtn">一键下载并安装</span>
+            </button>
+            <a id="aboutNoticeReleasesLink" class="about-ext-link" href="#" rel="noopener noreferrer">
+              <span data-i18n="aboutOpenReleasesLink">前往 GitHub Releases</span>
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            </a>
+          </div>
         </div>
       </section>
 

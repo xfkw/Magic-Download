@@ -7,7 +7,9 @@ import com.xfangmin.magicdownload.data.PathSanitizer
 import com.xfangmin.magicdownload.data.SubtitleMode
 import com.xfangmin.magicdownload.data.TaskFilter
 import com.xfangmin.magicdownload.data.TaskStatus
+import com.xfangmin.magicdownload.engine.AppUpdater
 import com.xfangmin.magicdownload.engine.CloudCookieSync
+import com.xfangmin.magicdownload.engine.ReleaseAsset
 import com.xfangmin.magicdownload.engine.SpeedSmoother
 import com.xfangmin.magicdownload.engine.YtDlpUpdater
 import com.xfangmin.magicdownload.i18n.Strings
@@ -194,5 +196,41 @@ class CoreLogicTest {
         assertFalse(YtDlpUpdater.isValidYtDlpBinaryHeader("<!DOCTYPE html>".toByteArray()))
         assertEquals("2026.12.06", YtDlpUpdater.parseVersionOutput("2026.12.06\n"))
         assertEquals("2025.11.12", YtDlpUpdater.parseVersionOutput("yt-dlp 2025.11.12"))
+    }
+
+    @Test
+    fun `app updater compares semantic versions accurately`() {
+        assertTrue(AppUpdater.compareVersions("v1.49", "v1.48") > 0)
+        assertTrue(AppUpdater.compareVersions("v1.50.0", "1.49") > 0)
+        assertEquals(0, AppUpdater.compareVersions("v1.49", "1.49"))
+        assertTrue(AppUpdater.compareVersions("v1.48", "v1.49") < 0)
+    }
+
+    @Test
+    fun `app updater selects safest apk asset for phone and x86_64 emulator`() {
+        val assets = listOf(
+            ReleaseAsset("Magic-Download-Windows-v1.49-Setup.exe", 173_000_000L, "https://example.com/win.exe"),
+            ReleaseAsset("Magic-Download-Android-v1.49-arm64.apk", 71_000_000L, "https://example.com/arm64.apk"),
+            ReleaseAsset("Magic-Download-Android-v1.49-universal.apk", 232_000_000L, "https://example.com/univ.apk"),
+        )
+        assertEquals(
+            "Magic-Download-Android-v1.49-arm64.apk",
+            AppUpdater.pickBestApkAsset(assets, arrayOf("arm64-v8a", "armeabi-v7a"))?.name
+        )
+        assertEquals(
+            "Magic-Download-Android-v1.49-universal.apk",
+            AppUpdater.pickBestApkAsset(assets, arrayOf("x86_64", "arm64-v8a"))?.name
+        )
+        assertEquals(
+            "Magic-Download-Android-v1.49-universal.apk",
+            AppUpdater.pickBestApkAsset(assets, arrayOf("armeabi-v7a"))?.name
+        )
+    }
+
+    @Test
+    fun `app updater validates zip apk magic bytes`() {
+        assertTrue(AppUpdater.isValidApkHeader(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14)))
+        assertFalse(AppUpdater.isValidApkHeader(byteArrayOf(0x4D, 0x5A, 0x90.toByte(), 0x00)))
+        assertFalse(AppUpdater.isValidApkHeader(byteArrayOf(0x50, 0x4B)))
     }
 }

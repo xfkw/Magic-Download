@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -112,6 +114,8 @@ fun MainScreen(vm: MainViewModel) {
     val parseError by vm.parseError.collectAsState()
     val isSyncingCloud by vm.isSyncingCloud.collectAsState()
     val cloudSyncStatus by vm.cloudSyncStatus.collectAsState()
+    val appUpdateState by vm.appUpdateState.collectAsState()
+    val hasAppUpdate = appUpdateState is AppUpdateUiState.Available || appUpdateState is AppUpdateUiState.ReadyToInstall
 
     val strings = remember(settings.language) { Strings.of(settings.language) }
     val pal = LocalMagicPalette.current
@@ -158,7 +162,17 @@ fun MainScreen(vm: MainViewModel) {
                     NavigationBarItem(
                         selected = tab == MainTab.ABOUT,
                         onClick = { vm.setTab(MainTab.ABOUT) },
-                        icon = { Icon(Icons.Rounded.Info, null) },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (hasAppUpdate) {
+                                        Badge(containerColor = Color(0xFFEF4444))
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Info, null)
+                            }
+                        },
                         label = { Text(strings.tabAbout, fontSize = 11.5.sp) },
                     )
                 }
@@ -196,7 +210,12 @@ fun MainScreen(vm: MainViewModel) {
                         onOpenLogin = { site -> loginDialogSite = site },
                         onImportCookiesText = vm::importCookiesFileText,
                     )
-                    MainTab.ABOUT -> AboutTabContent(strings = strings)
+                    MainTab.ABOUT -> AboutTabContent(
+                        strings = strings,
+                        appUpdateState = appUpdateState,
+                        onCheckUpdate = { vm.checkForAppUpdate(silent = false) },
+                        onDownloadInstallUpdate = vm::downloadAndInstallAppUpdate,
+                    )
                 }
             }
         }
@@ -861,7 +880,12 @@ private fun SettingsTabContent(
 }
 
 @Composable
-private fun AboutTabContent(strings: UiStrings) {
+private fun AboutTabContent(
+    strings: UiStrings,
+    appUpdateState: AppUpdateUiState,
+    onCheckUpdate: () -> Unit,
+    onDownloadInstallUpdate: () -> Unit,
+) {
     val pal = LocalMagicPalette.current
     val ctx = LocalContext.current
     val openUrl: (String) -> Unit = { url ->
@@ -921,8 +945,58 @@ private fun AboutTabContent(strings: UiStrings) {
             Text("${strings.aboutPlatformLabel}: Android · v${BuildConfig.VERSION_NAME}", fontSize = 13.sp)
             Text("${strings.aboutLangLabel}: 简体中文 / English / 日本語 / 한국어", fontSize = 12.5.sp, color = pal.textMuted)
             Text("${strings.aboutChannelLabel}: GitHub Releases", fontSize = 12.5.sp, color = pal.textMuted)
-            OutlinedButton(onClick = { openUrl("https://github.com/xfkw/Magic-Download/releases") }, modifier = Modifier.fillMaxWidth()) {
-                Text(strings.aboutReleasesLink)
+            when (appUpdateState) {
+                is AppUpdateUiState.Checking -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(strings.aboutCheckingUpdate, fontSize = 12.5.sp, color = pal.accent)
+                    }
+                }
+                is AppUpdateUiState.UpToDate -> {
+                    Text("${strings.aboutUpToDate} (${appUpdateState.currentVersion})", fontSize = 12.5.sp, color = Color(0xFF22C55E), fontWeight = FontWeight.Medium)
+                }
+                is AppUpdateUiState.Available -> {
+                    Text(
+                        "${strings.aboutUpdateFound}: ${appUpdateState.info.latestVersion} (${appUpdateState.info.currentVersion} → ${appUpdateState.info.latestVersion})",
+                        fontSize = 12.5.sp,
+                        color = pal.accent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Button(onClick = onDownloadInstallUpdate, modifier = Modifier.fillMaxWidth()) {
+                        Text("${strings.aboutDownloadInstall} (${appUpdateState.info.latestVersion})")
+                    }
+                }
+                is AppUpdateUiState.Downloading -> {
+                    val dlMb = String.format("%.1f", appUpdateState.downloadedBytes / (1024f * 1024f))
+                    val totMb = if (appUpdateState.totalBytes > 0L) " / ${String.format("%.1f", appUpdateState.totalBytes / (1024f * 1024f))} MB" else " MB"
+                    Text("${strings.aboutDownloadingUpdate} ${appUpdateState.percent}% · $dlMb$totMb", fontSize = 12.5.sp, color = pal.accent)
+                    LinearProgressIndicator(
+                        progress = { (appUpdateState.percent / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                    )
+                }
+                is AppUpdateUiState.ReadyToInstall -> {
+                    Text("${strings.aboutTapToInstall} (${appUpdateState.info.latestVersion})", fontSize = 12.5.sp, color = Color(0xFF22C55E), fontWeight = FontWeight.SemiBold)
+                    Button(onClick = onDownloadInstallUpdate, modifier = Modifier.fillMaxWidth()) {
+                        Text(strings.aboutTapToInstall)
+                    }
+                }
+                is AppUpdateUiState.Error -> {
+                    Text(appUpdateState.message, fontSize = 12.sp, color = Color(0xFFEF4444))
+                }
+                AppUpdateUiState.Idle -> Unit
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onCheckUpdate,
+                    enabled = appUpdateState !is AppUpdateUiState.Checking && appUpdateState !is AppUpdateUiState.Downloading,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(strings.aboutCheckUpdate, fontSize = 12.5.sp)
+                }
+                OutlinedButton(onClick = { openUrl("https://github.com/xfkw/Magic-Download/releases") }, modifier = Modifier.weight(1f)) {
+                    Text(strings.aboutReleasesLink, fontSize = 12.5.sp)
+                }
             }
         }
 

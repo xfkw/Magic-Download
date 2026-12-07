@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Magic Download 魔法下载器助手",
-  "version": "1.48",
+  "version": "1.49",
   "description": "Magic Download 魔法下载器浏览器助手：Apple 液态玻璃悬浮选分辨率下载、下载接管、内置任意网站 cookies.txt 导出与四语同步。",
   "permissions": [
     "downloads",

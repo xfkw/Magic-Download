@@ -1,4 +1,4 @@
-# Magic Download Android 客户端构建与安装指南 (v1.48)
+# Magic Download Android 客户端构建与安装指南 (v1.49)
 
 本目录 (`android/`) 为 **Magic Download (叮咚下载器)** 的原生 Android 客户端，基于 **Kotlin + Jetpack Compose + Material 3** 与 `youtubedl-android` (`0.18.1`：内嵌 Python / yt-dlp / FFmpeg / aria2c) 构建，完全离线独立运行，无需连接电脑端。
 
@@ -51,7 +51,7 @@
 仓库已内置 [build-android.yml](.github/workflows/build-android.yml)：
 
 1. 每次推送到 `main` / `master` 或手动触发 `workflow_dispatch` 时，自动运行 `testDebugUnitTest` 并打包全架构 Release APK，上传为 Workflow Artifact (`magic-download-android-apks`)。
-2. 推送 `v*` 标签（如 `v1.48`）时，会自动将所有生成的 APK 附加到对应的 GitHub Release。
+2. 推送 `v*` 标签（如 `v1.49`）时，会自动将所有生成的 APK 附加到对应的 GitHub Release。
 
 ---
 
@@ -59,7 +59,7 @@
 
 1. 默认构建使用项目调试签名备用方案（无需额外配置即可直接安装到安卓手机测试；如需上架应用商店，请自行在 `app/build.gradle.kts` 配置正式 `signingConfigs`）。
 2. **架构选择建议**：
-   - 真机（主流安卓手机）请安装体积更小的 `Magic-Download-Android-v1.48-arm64.apk`（仅含 `arm64-v8a`）。
-   - **雷电模拟器 / MuMu / BlueStacks 等 PC 端安卓模拟器**（`x86_64` 架构）必须安装 `Magic-Download-Android-v1.48-x86_64.apk` 或通用版 `Magic-Download-Android-v1.48-universal.apk`（若强行安装纯 `arm64-v8a` 包，模拟器会通过 `houdini64` 转译运行 `libpython.so` 并触发 `SIGSEGV` 崩溃）。
+   - 真机（主流安卓手机）请安装体积更小的 `Magic-Download-Android-v1.49-arm64.apk`（仅含 `arm64-v8a`）。
+   - **雷电模拟器 / MuMu / BlueStacks 等 PC 端安卓模拟器**（`x86_64` 架构）必须安装 `Magic-Download-Android-v1.49-x86_64.apk` 或通用版 `Magic-Download-Android-v1.49-universal.apk`（若强行安装纯 `arm64-v8a` 包，模拟器会通过 `houdini64` 转译运行 `libpython.so` 并触发 `SIGSEGV` 崩溃）。
 3. 将对应 APK 发送至手机/模拟器点击安装（允许「安装未知来源应用」）。
 4. 首次启动请授予通知权限，以便下载任务在后台持续运行并展示实时进度；在模拟器中如需下载 YouTube 等需代理的站点，请在「设置 → 代理」填写电脑局域网 IP 与代理端口（或宿主网关代理地址）。

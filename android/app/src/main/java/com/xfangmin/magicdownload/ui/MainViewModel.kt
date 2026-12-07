@@ -2,10 +2,14 @@ package com.xfangmin.magicdownload.ui
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.xfangmin.magicdownload.BuildConfig
 import com.xfangmin.magicdownload.EngineInitState
 import com.xfangmin.magicdownload.MagicDownloadApp
 import com.xfangmin.magicdownload.data.AppLanguage
@@ -21,24 +25,45 @@ import com.xfangmin.magicdownload.data.SettingsStore
 import com.xfangmin.magicdownload.data.SubtitleMode
 import com.xfangmin.magicdownload.data.TaskFilter
 import com.xfangmin.magicdownload.data.TaskStatus
+import com.xfangmin.magicdownload.engine.AppReleaseInfo
+import com.xfangmin.magicdownload.engine.AppUpdater
 import com.xfangmin.magicdownload.engine.CloudCookieSync
 import com.xfangmin.magicdownload.engine.CloudPullResult
 import com.xfangmin.magicdownload.engine.DownloadForegroundService
 import com.xfangmin.magicdownload.engine.DownloadRepository
 import com.xfangmin.magicdownload.engine.SpeedSmoother
+import com.xfangmin.magicdownload.engine.YtDlpUpdater
 import com.xfangmin.magicdownload.i18n.Strings
 import com.xfangmin.magicdownload.i18n.UiStrings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 enum class MainTab { TASKS, SETTINGS, ABOUT }
+
+sealed interface AppUpdateUiState {
+    data object Idle : AppUpdateUiState
+    data object Checking : AppUpdateUiState
+    data class UpToDate(val currentVersion: String) : AppUpdateUiState
+    data class Available(val info: AppReleaseInfo) : AppUpdateUiState
+    data class Downloading(
+        val info: AppReleaseInfo,
+        val percent: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+    ) : AppUpdateUiState
+    data class ReadyToInstall(val info: AppReleaseInfo, val apkFile: File) : AppUpdateUiState
+    data class Error(val message: String) : AppUpdateUiState
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MagicDownloadApp
@@ -86,12 +111,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _cloudSyncStatus = MutableStateFlow("")
     val cloudSyncStatus: StateFlow<String> = _cloudSyncStatus.asStateFlow()
 
+    private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
     private val runningJobs = ConcurrentHashMap<String, Job>()
 
     init {
         val cfg = _settings.value
         if (cfg.cloudAutoSync && cfg.cloudSyncUrl.isNotBlank() && cfg.cloudSyncToken.isNotBlank()) {
             syncCookiesFromCloud(silent = true, force = false)
+        }
+        viewModelScope.launch {
+            delay(3_000L)
+            checkForAppUpdate(silent = true)
         }
     }
 
@@ -557,6 +589,95 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isUpdatingEngine.value = false
             }
+        }
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        val cur = _appUpdateState.value
+        if (cur is AppUpdateUiState.Checking || cur is AppUpdateUiState.Downloading) return
+        if (!silent) {
+            _appUpdateState.value = AppUpdateUiState.Checking
+        }
+        viewModelScope.launch {
+            try {
+                val proxy = repo.resolveEffectiveProxy(_settings.value)
+                val info = withContext(Dispatchers.IO) {
+                    AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME, proxy)
+                }
+                _appUpdateState.value = if (info.hasUpdate) {
+                    AppUpdateUiState.Available(info)
+                } else {
+                    if (silent) return@launch
+                    AppUpdateUiState.UpToDate(info.currentVersion)
+                }
+            } catch (t: Throwable) {
+                Log.w("MagicDownload", "checkForAppUpdate failed: ${t.message}")
+                if (!silent) {
+                    val detail = (t.message ?: t.javaClass.simpleName).take(120)
+                    _appUpdateState.value = AppUpdateUiState.Error("${curStrings().aboutUpdateFailed}: $detail")
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallAppUpdate() {
+        when (val cur = _appUpdateState.value) {
+            is AppUpdateUiState.ReadyToInstall -> {
+                if (cur.apkFile.exists()) {
+                    installApkFile(cur.apkFile)
+                    return
+                }
+            }
+            is AppUpdateUiState.Available -> {
+                val info = cur.info
+                if (info.downloadUrl.isBlank()) {
+                    _appUpdateState.value = AppUpdateUiState.Error(curStrings().aboutUpdateFailed)
+                    return
+                }
+                _appUpdateState.value = AppUpdateUiState.Downloading(info, 0, 0L, info.assetSize)
+                viewModelScope.launch {
+                    try {
+                        val proxy = repo.resolveEffectiveProxy(_settings.value)
+                        val apkFile = withContext(Dispatchers.IO) {
+                            AppUpdater.downloadApk(app, info, proxy) { pct, dl, tot ->
+                                _appUpdateState.value = AppUpdateUiState.Downloading(info, pct, dl, tot)
+                            }
+                        }
+                        _appUpdateState.value = AppUpdateUiState.ReadyToInstall(info, apkFile)
+                        installApkFile(apkFile)
+                    } catch (t: Throwable) {
+                        Log.e("MagicDownload", "downloadAndInstallAppUpdate failed", t)
+                        val detail = (t.message ?: t.javaClass.simpleName).take(140)
+                        _appUpdateState.value = AppUpdateUiState.Error("${curStrings().aboutUpdateFailed}: $detail")
+                    }
+                }
+            }
+            else -> checkForAppUpdate(silent = false)
+        }
+    }
+
+    private fun installApkFile(apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
+            _toastMessage.value = curStrings().aboutAllowUnknownSources
+            runCatching {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${app.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                app.startActivity(permIntent)
+            }
+            return
+        }
+        runCatching {
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            app.startActivity(intent)
+        }.onFailure { t ->
+            Log.e("MagicDownload", "installApkFile failed", t)
+            _toastMessage.value = "${curStrings().aboutUpdateFailed}: ${t.message}"
         }
     }
 

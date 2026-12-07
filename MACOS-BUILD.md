@@ -12,10 +12,10 @@ Magic Download 已实现 **Windows (`win32`) + macOS (`darwin`)** 单套代码�
 ## 方式一：无需 Mac 电脑，通过 GitHub Actions 云端自动出 `.dmg`（推荐）
 
 1. 将代码推送到 GitHub 仓库（确保包含 `.github/workflows/build-macos.yml`）。
-2. 在 GitHub 仓库页面点击 **Actions → Build macOS Client → Run workflow**（或推送版本标签如 `git tag v1.48 && git push --tags`）。
+2. 在 GitHub 仓库页面点击 **Actions → Build macOS Client → Run workflow**（或推送版本标签如 `git tag v1.49 && git push --tags`）。
 3. 云端免费 macOS 构建机会并行编译两个版本：
-   - **Apple Silicon (M1/M2/M3/M4)**：`Magic-Download-v1.48.0-mac-arm64.dmg`
-   - **Intel Mac**：`Magic-Download-v1.48.0-mac-x64.dmg`
+   - **Apple Silicon (M1/M2/M3/M4)**：`Magic-Download-v1.49.0-mac-arm64.dmg`
+   - **Intel Mac**：`Magic-Download-v1.49.0-mac-x64.dmg`
 4. 构建完成后可在 Actions 工件或 GitHub Releases 页面直接下载 `.dmg`。
 
 ---
