@@ -3175,11 +3175,11 @@ app.post('/api/media/process', requireAuth, async (req, res) => {
 app.get('/api/app/check-update', async (_req, res) => {
   const currentRaw = readPackageVersionRaw();
   const currentVersion = `v${currentRaw}`;
-  const releasesFallback = 'https://github.com/xfangmin/Magic-Download/releases';
+  const releasesFallback = 'https://github.com/xfkw/Magic-Download/releases';
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 6000);
   try {
-    const r = await fetch('https://api.github.com/repos/xfangmin/Magic-Download/releases/latest', {
+    const r = await fetch('https://api.github.com/repos/xfkw/Magic-Download/releases/latest', {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': `Magic-Download/${currentRaw}`,

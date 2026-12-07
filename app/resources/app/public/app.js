@@ -2404,18 +2404,18 @@
   // ================= 关于软件（About）弹窗 =================
   const APP_META = window.ddAppMeta || {
     appName: 'Magic Download',
-    version: 'v1.47',
+    version: 'v1.48',
     platform: 'Windows',
     languagesDisplay: '简体中文 / English / 日本語 / 한국어',
     updateChannel: 'GitHub Releases',
     copyright: '© 2026 Magic Download. All Rights Reserved.',
-    author: { name: '叮咚哥', githubUrl: 'https://github.com/xfangmin' },
+    author: { name: '叮咚哥', githubUrl: 'https://github.com/xfkw' },
     project: {
       name: 'Magic Download',
       platform: 'GitHub',
-      repoUrl: 'https://github.com/xfangmin/Magic-Download',
-      issuesUrl: 'https://github.com/xfangmin/Magic-Download/issues',
-      releasesUrl: 'https://github.com/xfangmin/Magic-Download/releases',
+      repoUrl: 'https://github.com/xfkw/Magic-Download',
+      issuesUrl: 'https://github.com/xfkw/Magic-Download/issues',
+      releasesUrl: 'https://github.com/xfkw/Magic-Download/releases',
     },
   };
 

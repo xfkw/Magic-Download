@@ -4,6 +4,14 @@
   "version": "1.48.0",
   "displayVersion": "1.48",
   "description": "Magic Download 魔法下载器 — 免费多线程视频下载工具（YouTube + B站 + 任意直链），支持 Apple 液态玻璃界面与四语切换",
+  "homepage": "https://github.com/xfkw/Magic-Download#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xfkw/Magic-Download.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xfkw/Magic-Download/issues"
+  },
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {

@@ -896,22 +896,22 @@ private fun AboutTabContent(strings: UiStrings) {
             Text("叮咚哥 · ${strings.aboutAuthorRole}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Text(strings.aboutAuthorBio, fontSize = 12.5.sp, color = pal.textMuted)
             Row(
-                modifier = Modifier.fillMaxWidth().clickable { openUrl("https://github.com/xfangmin") }.padding(vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().clickable { openUrl("https://github.com/xfkw") }.padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("${strings.aboutAuthorHome}: https://github.com/xfangmin", fontSize = 12.5.sp, color = pal.accent)
+                Text("${strings.aboutAuthorHome}: https://github.com/xfkw", fontSize = 12.5.sp, color = pal.accent)
                 Icon(Icons.Rounded.OpenInNew, null, tint = pal.accent, modifier = Modifier.size(16.dp))
             }
         }
 
         GlassSectionCard(title = strings.aboutProjectCard) {
-            Text("https://github.com/xfangmin/Magic-Download", fontSize = 12.5.sp, color = pal.accent, modifier = Modifier.clickable { openUrl("https://github.com/xfangmin/Magic-Download") })
+            Text("https://github.com/xfkw/Magic-Download", fontSize = 12.5.sp, color = pal.accent, modifier = Modifier.clickable { openUrl("https://github.com/xfkw/Magic-Download") })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { openUrl("https://github.com/xfangmin/Magic-Download") }, modifier = Modifier.weight(1f)) {
+                Button(onClick = { openUrl("https://github.com/xfkw/Magic-Download") }, modifier = Modifier.weight(1f)) {
                     Text(strings.aboutVisitRepo, fontSize = 12.5.sp)
                 }
-                OutlinedButton(onClick = { openUrl("https://github.com/xfangmin/Magic-Download/issues") }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { openUrl("https://github.com/xfkw/Magic-Download/issues") }, modifier = Modifier.weight(1f)) {
                     Text(strings.aboutReportIssue, fontSize = 12.5.sp)
                 }
             }
@@ -921,7 +921,7 @@ private fun AboutTabContent(strings: UiStrings) {
             Text("${strings.aboutPlatformLabel}: Android · v${BuildConfig.VERSION_NAME}", fontSize = 13.sp)
             Text("${strings.aboutLangLabel}: 简体中文 / English / 日本語 / 한국어", fontSize = 12.5.sp, color = pal.textMuted)
             Text("${strings.aboutChannelLabel}: GitHub Releases", fontSize = 12.5.sp, color = pal.textMuted)
-            OutlinedButton(onClick = { openUrl("https://github.com/xfangmin/Magic-Download/releases") }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { openUrl("https://github.com/xfkw/Magic-Download/releases") }, modifier = Modifier.fillMaxWidth()) {
                 Text(strings.aboutReleasesLink)
             }
         }

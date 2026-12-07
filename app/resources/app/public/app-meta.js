@@ -2,23 +2,23 @@
 (function (root) {
   'use strict';
 
-  const REPO_URL = 'https://github.com/xfangmin/Magic-Download';
+  const REPO_URL = 'https://github.com/xfkw/Magic-Download';
   const DETECTED_PLATFORM = (typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent || ''))
     ? 'macOS'
     : 'Windows';
 
   const meta = Object.freeze({
     appName: 'Magic Download',
-    version: 'v1.47',
-    versionRaw: '1.47',
+    version: 'v1.48',
+    versionRaw: '1.48',
     platform: DETECTED_PLATFORM,
     languagesDisplay: '简体中文 / English / 日本語 / 한국어',
     updateChannel: 'GitHub Releases',
     copyright: '© 2026 Magic Download. All Rights Reserved.',
     author: Object.freeze({
       name: '叮咚哥',
-      githubHandle: 'xfangmin',
-      githubUrl: 'https://github.com/xfangmin',
+      githubHandle: 'xfkw',
+      githubUrl: 'https://github.com/xfkw',
     }),
     project: Object.freeze({
       name: 'Magic Download',

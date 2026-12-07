@@ -148,7 +148,7 @@
       cookieBiliLabel: 'B站 ✓',
 
       extModalTitle: '安装浏览器助手扩展',
-      extModalHintHtml: '「Magic Download 魔法下载器助手 v1.47」支持<b>接管新下载（透传 Cookie/Referer）</b>、<b>液态玻璃悬浮选分辨率下载</b>、<b>YouTube / B站 登录态自动同步</b>与<b>内置任意网站 cookies.txt 导出 / 复制 / 一键导入</b>。',
+      extModalHintHtml: '「Magic Download 魔法下载器助手 v1.48」支持<b>接管新下载（透传 Cookie/Referer）</b>、<b>液态玻璃悬浮选分辨率下载</b>、<b>YouTube / B站 登录态自动同步</b>与<b>内置任意网站 cookies.txt 导出 / 复制 / 一键导入</b>。',
       extDetecting: '正在检测浏览器…',
       extNoBrowser: '未检测到 Chrome / Edge',
       extProfiles: '{n} 个配置档',
@@ -546,7 +546,7 @@
       cookieBiliLabel: 'Bilibili ✓',
 
       extModalTitle: 'Install Browser Extension',
-      extModalHintHtml: '<b>Magic Download Helper v1.47</b> supports <b>download takeover</b>, <b>Liquid Glass resolution picker</b>, <b>YouTube / Bilibili auto cookie sync</b>, and <b>built-in cookies.txt export/import for any site</b>.',
+      extModalHintHtml: '<b>Magic Download Helper v1.48</b> supports <b>download takeover</b>, <b>Liquid Glass resolution picker</b>, <b>YouTube / Bilibili auto cookie sync</b>, and <b>built-in cookies.txt export/import for any site</b>.',
       extDetecting: 'Detecting browsers…',
       extNoBrowser: 'Chrome / Edge not detected',
       extProfiles: '{n} profile(s)',
@@ -944,7 +944,7 @@
       cookieBiliLabel: 'Bilibili ✓',
 
       extModalTitle: '브라우저 확장 프로그램 설치',
-      extModalHintHtml: '<b>Magic Download 도우미 v1.47</b>는 <b>다운로드 가로채기</b>, <b>리퀴드 글래스 해상도 선택 팝업</b>, <b>YouTube / Bilibili 자동 동기화</b> 및 <b>모든 사이트 cookies.txt 내보내기</b>를 지원합니다.',
+      extModalHintHtml: '<b>Magic Download 도우미 v1.48</b>는 <b>다운로드 가로채기</b>, <b>리퀴드 글래스 해상도 선택 팝업</b>, <b>YouTube / Bilibili 자동 동기화</b> 및 <b>모든 사이트 cookies.txt 내보내기</b>를 지원합니다.',
       extDetecting: '브라우저 확인 중…',
       extNoBrowser: 'Chrome / Edge를 찾을 수 없습니다',
       extProfiles: '프로필 {n}개',
@@ -1342,7 +1342,7 @@
       cookieBiliLabel: 'Bilibili ✓',
 
       extModalTitle: 'ブラウザ拡張機能をインストール',
-      extModalHintHtml: '<b>Magic Download ヘルパー v1.47</b> は <b>ダウンロード連携</b>、<b>Liquid Glass 解像度ピッカー</b>、<b>YouTube / Bilibili 自動同期</b>、<b>任意サイトの cookies.txt 書き出し</b>に対応しています。',
+      extModalHintHtml: '<b>Magic Download ヘルパー v1.48</b> は <b>ダウンロード連携</b>、<b>Liquid Glass 解像度ピッカー</b>、<b>YouTube / Bilibili 自動同期</b>、<b>任意サイトの cookies.txt 書き出し</b>に対応しています。',
       extDetecting: 'ブラウザを検出中…',
       extNoBrowser: 'Chrome / Edge が見つかりません',
       extProfiles: '{n} 個のプロファイル',
