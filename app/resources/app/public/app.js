@@ -1142,7 +1142,7 @@
     if (!isHttpUrl(url)) { showToast(t('toastInvalidUrl'), 'warn'); return; }
 
     if (looksLikeCollectionUrl(url)) {
-      openBatch(url);
+      openBatch(url, { autoParse: true });
       urlInput.value = ''; syncUrlClearBtn();
       return;
     }
@@ -1957,6 +1957,8 @@
 
   let batchItems = [];
   const batchPicked = new Set();
+  let lastBatchUrl = '';
+  const batchReadyHint = () => esc(batchUrl.value.trim() ? t('batchReadyToParse') : t('batchNoData'));
 
   function fmtDur(sec) {
     sec = Math.round(sec || 0);
@@ -1981,7 +1983,7 @@
     const rows = batchItems.map((e, i) => ({ e, i }))
       .filter(({ e }) => !kw || String(e.title).toLowerCase().includes(kw));
     if (!rows.length) {
-      batchList.innerHTML = `<li class="batch-empty">${esc(batchItems.length ? t('batchNoMatch') : t('batchNoData'))}</li>`;
+      batchList.innerHTML = `<li class="batch-empty">${batchItems.length ? esc(t('batchNoMatch')) : batchReadyHint()}</li>`;
     } else {
       batchList.innerHTML = rows.map(({ e, i }) => `
         <li class="batch-item" data-i="${i}">
@@ -1999,6 +2001,7 @@
   async function loadBatch() {
     const url = batchUrl.value.trim();
     if (!url) { setBatchMsg(t('batchNeedUrl'), false); return; }
+    lastBatchUrl = url;
     batchMsg.textContent = '';
     batchTitle.textContent = t('batchParsingTitle');
     batchSub.textContent = '';
@@ -2033,19 +2036,35 @@
       batchReload.disabled = false;
     }
   }
-  function openBatch(url) {
-    if (url) batchUrl.value = url;
+  function openBatch(url, { autoParse = false } = {}) {
+    const incomingUrl = String(url || '').trim();
+    if (incomingUrl) batchUrl.value = incomingUrl;
+    const curUrl = batchUrl.value.trim();
+    if (curUrl && curUrl !== lastBatchUrl) {
+      batchItems = [];
+      batchPicked.clear();
+      batchTitle.textContent = t('batchTitle');
+      batchSub.textContent = t('batchSub');
+    }
     if (batchSubFolder) batchSubFolder.value = '';
     batchModal.classList.remove('hidden');
     batchMsg.textContent = '';
     const type = batchQuality && batchQuality.value === 'audio' ? 'audio' : 'video';
     refreshSubfolderDatalist(type, batchSubFolderList);
     updateBatchDirPreview();
-    if (batchUrl.value.trim()) loadBatch();
-    else renderBatchList();
+    if (autoParse && curUrl) {
+      loadBatch();
+    } else {
+      renderBatchList();
+      if (curUrl) batchReload.focus();
+      else batchUrl.focus();
+    }
   }
 
-  batchBtn.onclick = () => openBatch(urlInput.value.trim());
+  if (batchUrl) batchUrl.addEventListener('input', () => {
+    if (!batchItems.length) renderBatchList();
+  });
+  batchBtn.onclick = () => openBatch(urlInput.value.trim(), { autoParse: false });
   batchCancel.onclick = () => batchModal.classList.add('hidden');
   batchReload.onclick = loadBatch;
   batchFilter.oninput = renderBatchList;
