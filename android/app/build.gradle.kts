@@ -39,8 +39,8 @@ android {
         applicationId = "com.xfangmin.magicdownload"
         minSdk = 24
         targetSdk = 34
-        versionCode = 149
-        versionName = "1.49"
+        versionCode = 150
+        versionName = "1.50"
         buildConfigField("String", "DEFAULT_CLOUD_SYNC_URL", escapeBuildConfigStr(defaultCloudSyncUrl))
         buildConfigField("String", "DEFAULT_CLOUD_SYNC_TOKEN", escapeBuildConfigStr(defaultCloudSyncToken))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

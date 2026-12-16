@@ -13,7 +13,7 @@
     <div class="brand">
       <img class="logo-img" src="./icon.png" alt="Magic Download" />
       <div class="brand-text">
-        <span class="brand-name"><span data-i18n="brandName">Magic Download 魔法下载器</span> <span id="brandVerBadge" class="ver-badge">v1.49</span></span>
+        <span class="brand-name"><span data-i18n="brandName">Magic Download 魔法下载器</span> <span id="brandVerBadge" class="ver-badge">v1.50</span></span>
         <span class="brand-sub" data-i18n="brandSub">免费 · 多线程 · 视频下载工具</span>
       </div>
     </div>
@@ -104,6 +104,17 @@
   <!-- ============ 主体：左分类 + 右列表 ============ -->
   <main class="workspace">
     <aside class="sidebar">
+      <div id="sideCookieCard" class="side-account-card">
+        <div class="side-acc-head">
+          <span class="side-acc-title-wrap">
+            <span id="sideCookieDot" class="side-acc-dot"></span>
+            <span id="sideCookieStatus" class="side-acc-title" data-i18n="sideCookieNone">未导入账号 Cookie</span>
+          </span>
+          <button id="sideCookieManageBtn" class="side-acc-btn" type="button" data-i18n="sideCookieManage">管理</button>
+        </div>
+        <div id="sideCookieSites" class="side-acc-sites">YouTube · B站</div>
+        <div id="sideCloudBadge" class="side-acc-cloud hidden">☁ Cloud Sync</div>
+      </div>
       <div class="side-title" data-i18n="sideTitle">分类</div>
       <ul class="cat-list" id="catList">
         <div class="cat-indicator" id="catIndicator"></div>
@@ -140,7 +151,7 @@
         </li>
         <li class="cat" data-cat="error">
           <svg class="ico cat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg>
-          <span class="cat-label" data-i18n="catError">出错</span>
+          <span class="cat-label" data-i18n="catError">需关注</span>
           <span class="cat-num" data-num="error">0</span>
         </li>
       </ul>
@@ -154,6 +165,29 @@
     </aside>
 
     <section class="list-area">
+      <!-- 工作台今日概览 & 快捷目录 -->
+      <div id="workbenchOverview" class="workbench-bar">
+        <div class="wb-stats">
+          <button type="button" class="wb-stat" data-wb-cat="done">
+            <span class="wb-num" id="ovTodaySaved">0</span>
+            <span class="wb-lbl" data-i18n="ovTodaySavedLabel">今日已保存</span>
+          </button>
+          <button type="button" class="wb-stat" data-wb-cat="active">
+            <span class="wb-num" id="ovInProgress">0</span>
+            <span class="wb-lbl" data-i18n="ovInProgressLabel">进行中</span>
+          </button>
+          <button type="button" class="wb-stat is-warn" data-wb-cat="error">
+            <span class="wb-num" id="ovNeedsAttention">0</span>
+            <span class="wb-lbl" data-i18n="ovNeedsAttentionLabel">需关注</span>
+          </button>
+        </div>
+        <div class="wb-right">
+          <span id="ovSavePath" class="wb-path" title=""></span>
+          <button id="ovOpenDirBtn" class="btn btn-sm btn-ghost" type="button" data-i18n="ovOpenDirBtn">打开目录</button>
+          <button id="retryAllFailedBtn" class="btn btn-sm btn-glass hidden" type="button" data-i18n="retryAllFailedBtn">重试失败 (0)</button>
+        </div>
+      </div>
+
       <!-- 列表管理工具栏 -->
       <div class="list-tools">
         <div class="search-box">
@@ -421,6 +455,30 @@
           <span data-i18n="autoAuthorSubdirLabel">批量下载默认按博主/频道名创建三级目录</span>
         </label>
         <label class="set-check" style="margin-top:8px">
+          <input type="checkbox" id="redownloadMissingCheck" checked />
+          <span data-i18n="redownloadMissingLabel">磁盘原文件已移除时，批量增量允许重新下载</span>
+        </label>
+        <div style="margin-top:10px">
+          <label class="set-label" for="filenameTemplateInput" data-i18n="filenameTemplateLabel">自定义输出文件名模板</label>
+          <input id="filenameTemplateInput" type="text" class="clip-time-input" placeholder="{title} [{id}]" />
+          <div class="tpl-presets">
+            <button type="button" class="tpl-preset" data-tpl="{title} [{id}]">{title} [{id}]</button>
+            <button type="button" class="tpl-preset" data-tpl="{date}_{author}_{title}_{id}">{date}_{author}_{title}_{id}</button>
+            <button type="button" class="tpl-preset" data-tpl="{author} - {title} [{quality}] [{id}]">{author} - {title}</button>
+          </div>
+          <div id="filenameTemplatePreview" class="hint" style="margin-top:4px"></div>
+        </div>
+        <div class="set-cat-grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+          <div class="set-cat-item">
+            <label for="batchRetryInput" data-i18n="batchRetryLabel">失败自动重试次数 (0–5)</label>
+            <input id="batchRetryInput" type="number" min="0" max="5" value="3" class="clip-time-input" />
+          </div>
+          <div class="set-cat-item">
+            <label for="batchIntervalInput" data-i18n="batchIntervalLabel">批量并发防风控间隔 (ms)</label>
+            <input id="batchIntervalInput" type="number" min="0" max="5000" step="100" value="600" class="clip-time-input" />
+          </div>
+        </div>
+        <label class="set-check" style="margin-top:8px">
           <input type="checkbox" id="soundOnCompleteCheck" checked />
           <span data-i18n="soundOnCompleteLabel">下载完成时播放「叮咚」提示音</span>
         </label>
@@ -483,6 +541,25 @@
         <div id="cloudSyncStatusText" class="hint" style="margin-top:4px"></div>
       </div>
 
+      <div class="set-group">
+        <label class="set-label" data-i18n="transcribeSetLabel">语音转字幕（Whisper / OpenAI 兼容接口）</label>
+        <p class="modal-hint" data-i18n="transcribeSetHint">媒体工具箱可一键提取视频音频并生成 .srt 字幕；留空 Key 时自动检测本机 whisper CLI。</p>
+        <div class="set-cat-grid" style="grid-template-columns:1.3fr 1fr .7fr;gap:8px">
+          <div class="set-cat-item">
+            <label for="transcribeApiUrlInput" data-i18n="transcribeApiUrlLabel">接口地址</label>
+            <input id="transcribeApiUrlInput" type="text" class="clip-time-input" placeholder="https://api.openai.com/v1/audio/transcriptions" />
+          </div>
+          <div class="set-cat-item">
+            <label for="transcribeApiKeyInput" data-i18n="transcribeApiKeyLabel">API Key</label>
+            <input id="transcribeApiKeyInput" type="password" class="clip-time-input" placeholder="sk-..." />
+          </div>
+          <div class="set-cat-item">
+            <label for="transcribeModelInput" data-i18n="transcribeModelLabel">模型</label>
+            <input id="transcribeModelInput" type="text" class="clip-time-input" placeholder="whisper-1" />
+          </div>
+        </div>
+      </div>
+
       <div class="modal-actions">
         <span id="settingsMsg" class="set-msg"></span>
         <button id="settingsCancel" class="btn" data-i18n="extCloseBtn">关闭</button>
@@ -495,50 +572,121 @@
   <div id="batchModal" class="modal hidden">
     <div class="modal-box batch-box">
       <div class="modal-head">
-        <h3 id="batchTitle" data-i18n="batchTitle">批量下载</h3>
+        <h3 id="batchTitle" data-i18n="batchTitle">批量下载 &amp; 直播录制</h3>
         <button class="modal-x" data-close-modal data-i18n-title="modalCloseTitle" title="关闭">✕</button>
+      </div>
+      <div class="mt-tabs batch-mode-tabs" id="batchModeTabs">
+        <button type="button" class="mt-tab active" data-batch-mode="playlist" data-i18n="batchTabPlaylist">频道 / 列表批量</button>
+        <button type="button" class="mt-tab" data-batch-mode="multilink" data-i18n="batchTabMultilink">多行链接队列</button>
+        <button type="button" class="mt-tab" data-batch-mode="live" data-i18n="batchTabLive">直播分段录制</button>
       </div>
       <p class="modal-hint" id="batchSub" data-i18n="batchSub">粘贴 B站 UP主 / YouTube 频道或播放列表链接，解析后可勾选下载。</p>
 
-      <div class="batch-toolbar">
-        <input id="batchUrl" type="text" data-i18n-placeholder="batchUrlPlaceholder" placeholder="粘贴 UP主 / 频道 / 播放列表链接…" />
-        <select id="batchLimit" data-i18n-title="batchLimitTitle" title="最多解析多少个视频">
-          <option value="30" data-i18n="batchLimit30">最多 30 个</option>
-          <option value="50" selected data-i18n="batchLimit50">最多 50 个</option>
-          <option value="100" data-i18n="batchLimit100">最多 100 个</option>
-          <option value="200" data-i18n="batchLimit200">最多 200 个</option>
-          <option value="500" data-i18n="batchLimit500">最多 500 个</option>
-        </select>
-        <button id="batchReload" class="btn btn-sm" data-i18n="batchReloadBtn">解析</button>
+      <div id="batchPanelPlaylist">
+        <div class="batch-toolbar">
+          <input id="batchUrl" type="text" data-i18n-placeholder="batchUrlPlaceholder" placeholder="粘贴 UP主 / 频道 / 播放列表链接…" />
+          <select id="batchLimit" data-i18n-title="batchLimitTitle" title="最多解析多少个视频">
+            <option value="30" data-i18n="batchLimit30">最多 30 个</option>
+            <option value="50" selected data-i18n="batchLimit50">最多 50 个</option>
+            <option value="100" data-i18n="batchLimit100">最多 100 个</option>
+            <option value="200" data-i18n="batchLimit200">最多 200 个</option>
+            <option value="500" data-i18n="batchLimit500">最多 500 个</option>
+          </select>
+          <button id="batchReload" class="btn btn-sm" data-i18n="batchReloadBtn">解析</button>
+        </div>
+
+        <div class="batch-toolbar">
+          <input id="batchFilter" type="text" data-i18n-placeholder="batchFilterPlaceholder" placeholder="筛选标题关键词…" />
+          <select id="batchQuality" data-i18n-title="batchQualityTitle" title="下载画质">
+            <option value="best" data-i18n="batchQualBest">最佳画质</option>
+            <option value="1080" data-i18n="batchQual1080">1080p 及以下</option>
+            <option value="720" data-i18n="batchQual720">720p 及以下</option>
+            <option value="480" data-i18n="batchQual480">480p 及以下</option>
+            <option value="audio" data-i18n="batchQualAudio">仅音频（转 MP3）</option>
+          </select>
+        </div>
+
+        <div class="batch-dir-row">
+          <label class="subfolder-lbl" for="batchSubFolder" data-i18n="batchSubfolderLabel">保存到三级目录</label>
+          <input id="batchSubFolder" type="text" class="clip-time-input subfolder-input" list="batchSubFolderList" data-i18n-placeholder="batchSubfolderPlaceholder" placeholder="输入博主名或专题目录（留空放分类根目录）" />
+          <datalist id="batchSubFolderList"></datalist>
+          <button id="batchCreateSubBtn" type="button" class="btn btn-sm" data-i18n="batchCreateSubBtn">+ 新建</button>
+        </div>
+        <div id="batchDirPreview" class="dir-preview-hint" style="margin-bottom:6px"></div>
+        <div class="batch-dedup-row">
+          <label class="set-check set-check-sm" style="margin:0">
+            <input type="checkbox" id="batchSkipDoneCheck" checked />
+            <span data-i18n="batchSkipDoneLabel">增量去重：自动跳过已下载作品</span>
+          </label>
+          <span id="batchSummaryBar" class="hint"></span>
+        </div>
+
+        <div class="batch-actions">
+          <button class="btn btn-sm" id="batchAll" data-i18n="batchAllBtn">全选</button>
+          <button class="btn btn-sm" id="batchNone" data-i18n="batchNoneBtn">全不选</button>
+          <button class="btn btn-sm" id="batchInvert" data-i18n="batchInvertBtn">反选</button>
+          <span id="batchCount" class="hint"></span>
+        </div>
+
+        <ul id="batchList" class="batch-list"></ul>
       </div>
 
-      <div class="batch-toolbar">
-        <input id="batchFilter" type="text" data-i18n-placeholder="batchFilterPlaceholder" placeholder="筛选标题关键词…" />
-        <select id="batchQuality" data-i18n-title="batchQualityTitle" title="下载画质">
-          <option value="best" data-i18n="batchQualBest">最佳画质</option>
-          <option value="1080" data-i18n="batchQual1080">1080p 及以下</option>
-          <option value="720" data-i18n="batchQual720">720p 及以下</option>
-          <option value="480" data-i18n="batchQual480">480p 及以下</option>
-          <option value="audio" data-i18n="batchQualAudio">仅音频（转 MP3）</option>
-        </select>
+      <div id="batchPanelMultilink" class="hidden">
+        <textarea id="multiLinkTextarea" class="multi-link-area" rows="7" data-i18n-placeholder="multiLinkPlaceholder" placeholder="每行粘贴一个视频或直链 URL（支持混合分享文案，自动提取并去重）…"></textarea>
+        <div class="batch-dedup-row" style="margin-top:8px">
+          <span id="multiLinkCount" class="hint">0</span>
+          <select id="multiLinkQuality" class="set-select" style="width:auto">
+            <option value="best" data-i18n="batchQualBest">最佳画质</option>
+            <option value="1080" data-i18n="batchQual1080">1080p 及以下</option>
+            <option value="720" data-i18n="batchQual720">720p 及以下</option>
+            <option value="audio" data-i18n="batchQualAudio">仅音频（转 MP3）</option>
+          </select>
+        </div>
+        <div class="batch-dir-row" style="margin-top:8px">
+          <label class="subfolder-lbl" for="multiLinkSubFolder" data-i18n="batchSubfolderLabel">保存到三级目录</label>
+          <input id="multiLinkSubFolder" type="text" class="clip-time-input subfolder-input" placeholder="专题目录（留空放分类根目录）" />
+        </div>
+        <label class="set-check set-check-sm" style="margin-top:8px">
+          <input type="checkbox" id="multiLinkSkipDoneCheck" checked />
+          <span data-i18n="batchSkipDoneLabel">增量去重：自动跳过已下载作品</span>
+        </label>
       </div>
 
-      <div class="batch-dir-row">
-        <label class="subfolder-lbl" for="batchSubFolder" data-i18n="batchSubfolderLabel">保存到三级目录</label>
-        <input id="batchSubFolder" type="text" class="clip-time-input subfolder-input" list="batchSubFolderList" data-i18n-placeholder="batchSubfolderPlaceholder" placeholder="输入博主名或专题目录（留空放分类根目录）" />
-        <datalist id="batchSubFolderList"></datalist>
-        <button id="batchCreateSubBtn" type="button" class="btn btn-sm" data-i18n="batchCreateSubBtn">+ 新建</button>
+      <div id="batchPanelLive" class="hidden">
+        <div class="set-cat-item" style="margin-bottom:10px">
+          <label for="liveUrlInput" data-i18n="liveUrlLabel">直播间 / .m3u8 / .flv 链接</label>
+          <input id="liveUrlInput" type="text" class="clip-time-input" placeholder="https://live.bilibili.com/... 或 https://live.douyin.com/... 或 .m3u8" />
+        </div>
+        <div class="set-cat-grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+          <div class="set-cat-item">
+            <label for="liveTitleInput" data-i18n="liveTitleLabel">录制文件名（可选）</label>
+            <input id="liveTitleInput" type="text" class="clip-time-input" placeholder="留空自动识别直播间标题" />
+          </div>
+          <div class="set-cat-item">
+            <label for="liveSubFolderInput" data-i18n="batchSubfolderLabel">保存到三级目录</label>
+            <input id="liveSubFolderInput" type="text" class="clip-time-input" placeholder="主播名称 / 直播录像" />
+          </div>
+        </div>
+        <div class="set-cat-grid" style="grid-template-columns:1fr 1fr;gap:8px">
+          <div class="set-cat-item">
+            <label for="liveSegmentSelect" data-i18n="liveSegmentLabel">自动分段时长（防止断网损坏）</label>
+            <select id="liveSegmentSelect" class="set-select">
+              <option value="15">15 分钟 / 段</option>
+              <option value="30">30 分钟 / 段</option>
+              <option value="60" selected>60 分钟 / 段</option>
+            </select>
+          </div>
+          <div class="set-cat-item">
+            <label for="liveMaxDurSelect" data-i18n="liveMaxDurLabel">最大录制时长</label>
+            <select id="liveMaxDurSelect" class="set-select">
+              <option value="0" selected>持续录制直到手动停止</option>
+              <option value="30">30 分钟后自动结束</option>
+              <option value="60">60 分钟后自动结束</option>
+              <option value="120">120 分钟后自动结束</option>
+            </select>
+          </div>
+        </div>
       </div>
-      <div id="batchDirPreview" class="dir-preview-hint" style="margin-bottom:8px"></div>
-
-      <div class="batch-actions">
-        <button class="btn btn-sm" id="batchAll" data-i18n="batchAllBtn">全选</button>
-        <button class="btn btn-sm" id="batchNone" data-i18n="batchNoneBtn">全不选</button>
-        <button class="btn btn-sm" id="batchInvert" data-i18n="batchInvertBtn">反选</button>
-        <span id="batchCount" class="hint"></span>
-      </div>
-
-      <ul id="batchList" class="batch-list"></ul>
 
       <div class="modal-actions">
         <span id="batchMsg" class="set-msg"></span>
@@ -786,10 +934,11 @@
         <button class="modal-x" data-close-modal data-i18n-title="modalCloseTitle" title="关闭">✕</button>
       </div>
       <div id="mediaToolsFile" class="mt-file-pill"></div>
-      <div class="mt-tabs" id="mtTabs">
+      <div class="mt-tabs" id="mtTabs" style="grid-template-columns:repeat(4,1fr)">
         <button type="button" class="mt-tab active" data-mt-mode="extract-audio" data-i18n="mtTabAudio">提取纯音频 (MP3)</button>
         <button type="button" class="mt-tab" data-mt-mode="compress" data-i18n="mtTabCompress">轻量压缩体积</button>
         <button type="button" class="mt-tab" data-mt-mode="trim" data-i18n="mtTabTrim">时间段快速裁剪</button>
+        <button type="button" class="mt-tab" data-mt-mode="transcribe" data-i18n="mtTabTranscribe">语音转字幕</button>
       </div>
       <div id="mtPanelAudio" class="mt-panel">
         <p class="modal-hint" data-i18n="mtAudioDesc">将视频音轨无损重编码为高音质 MP3 并保存为新文件（不覆盖原视频）。</p>
@@ -817,6 +966,38 @@
           <input type="checkbox" id="mtTrimFastCopy" checked />
           <span data-i18n="mtTrimFastCopy">无损流拷贝秒切（速度极快，取消勾选则帧精准重编码）</span>
         </label>
+      </div>
+      <div id="mtPanelTranscribe" class="mt-panel hidden">
+        <p class="modal-hint" data-i18n="mtTranscribeDesc">调用 Whisper 兼容 API 或本机 whisper CLI 识别语音，并在视频同目录生成 .srt / .txt 字幕文件。</p>
+        <div class="set-cat-grid" style="grid-template-columns:1fr 1fr 1fr;gap:8px">
+          <div class="set-cat-item">
+            <label for="mtTranscribeEngine" data-i18n="mtTranscribeEngineLbl">转写引擎</label>
+            <select id="mtTranscribeEngine" class="set-select">
+              <option value="auto">自动（优先 API Key）</option>
+              <option value="api">Cloud Whisper API</option>
+              <option value="local">本地 whisper CLI</option>
+            </select>
+          </div>
+          <div class="set-cat-item">
+            <label for="mtTranscribeLang" data-i18n="mtTranscribeLangLbl">语言</label>
+            <select id="mtTranscribeLang" class="set-select">
+              <option value="auto">自动识别</option>
+              <option value="zh">中文 (zh)</option>
+              <option value="en">English (en)</option>
+              <option value="ja">日本語 (ja)</option>
+              <option value="ko">한국어 (ko)</option>
+            </select>
+          </div>
+          <div class="set-cat-item">
+            <label for="mtTranscribeFmt" data-i18n="mtTranscribeFmtLbl">输出格式</label>
+            <select id="mtTranscribeFmt" class="set-select">
+              <option value="srt">.srt 字幕</option>
+              <option value="txt">.txt 纯文本</option>
+            </select>
+          </div>
+        </div>
+        <button id="mtTranscribeOpenSetBtn" type="button" class="btn btn-sm" style="margin-top:8px" data-i18n="mtTranscribeOpenSetBtn">前往设置配置 Whisper API Key</button>
+        <pre id="mtTranscriptPreview" class="mt-transcript-preview hidden"></pre>
       </div>
       <div id="mediaToolsMsg" class="set-msg" style="min-height:18px;margin-top:8px"></div>
       <div class="modal-actions">

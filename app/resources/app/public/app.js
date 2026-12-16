@@ -763,10 +763,12 @@
   // ================= 渲染与局部更新 =================
   function actionButtons(task) {
     const b = [];
-    if (['downloading', 'queued', 'merging'].includes(task.status)) {
+    if (task.kind === 'live' && task.status === 'downloading') {
+      b.push(`<button class="act-ico danger" data-act="stop-live" data-id="${task.id}" title="${esc(t('actStopLive'))}">${svgIco('<rect x="6" y="6" width="12" height="12" rx="1.5"/>')}</button>`);
+    } else if (['downloading', 'queued', 'merging'].includes(task.status)) {
       b.push(`<button class="act-ico" data-act="pause" data-id="${task.id}" title="${esc(t('actPause'))}">${svgIco('<path d="M9 6v12M15 6v12"/>', 1.9)}</button>`);
     }
-    if (['paused', 'error'].includes(task.status)) {
+    if (task.kind !== 'live' && ['paused', 'error'].includes(task.status)) {
       b.push(`<button class="act-ico" data-act="resume" data-id="${task.id}" title="${esc(t('actResume'))}">${svgIco('<polygon points="7 5 19 12 7 19 7 5"/>')}</button>`);
       if (task.kind === 'generic') {
         b.push(`<button class="act-ico" data-act="refresh-url" data-id="${task.id}" title="${esc(t('actRefreshUrl'))}">${svgIco('<path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"/><path d="M16 16h5v5"/>')}</button>`);
@@ -924,6 +926,20 @@
     $('#sbSpeed').textContent = sbSmoothedSpeed > 0 ? fmtSize(sbSmoothedSpeed) + '/s' : '0 B/s';
     $('#sbActive').textContent = counts.active;
     $('#sbDone').textContent = counts.done;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todaySaved = all.filter((t) => t.status === 'completed' && (t.createdAt || 0) >= todayStart.getTime()).length;
+    const ovTodaySaved = $('#ovTodaySaved');
+    const ovInProgress = $('#ovInProgress');
+    const ovNeedsAttention = $('#ovNeedsAttention');
+    const retryAllFailedBtn = $('#retryAllFailedBtn');
+    if (ovTodaySaved) ovTodaySaved.textContent = todaySaved;
+    if (ovInProgress) ovInProgress.textContent = counts.active;
+    if (ovNeedsAttention) ovNeedsAttention.textContent = counts.error;
+    if (retryAllFailedBtn) {
+      retryAllFailedBtn.classList.toggle('hidden', counts.error === 0);
+      if (counts.error > 0) retryAllFailedBtn.textContent = t('retryAllFailedBtn', { n: counts.error });
+    }
     const missingCount = all.filter((t) => t.status === 'completed' && t.missing).length;
     cleanMissingBtn.classList.toggle('hidden', missingCount === 0);
     if (missingCount > 0) setBtnText(cleanMissingBtn, t('cleanMissingCount', { n: missingCount }));
@@ -1421,7 +1437,10 @@
     if (!task) return;
     const act = btn.dataset.act;
 
-    if (act === 'pause') {
+    if (act === 'stop-live') {
+      apiFetch('/api/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: id }) })
+        .catch(() => showToast(t('toastOpFail'), 'err'));
+    } else if (act === 'pause') {
       const ep = task.kind === 'generic' ? '/api/generic/pause' : '/api/download/pause';
       apiFetch(ep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: id }) });
       task.status = 'paused';
@@ -1560,7 +1579,34 @@
       }
       if (s.downloadsDir) {
         $('#sbDir').textContent = s.downloadsDir;
+        const ovPath = $('#ovSavePath');
+        if (ovPath) {
+          ovPath.textContent = s.downloadsDir;
+          ovPath.title = s.downloadsDir;
+        }
         dirConfig.downloadsDir = s.downloadsDir;
+      }
+      const sideCookieDot = $('#sideCookieDot');
+      const sideCookieStatus = $('#sideCookieStatus');
+      const sideCookieSites = $('#sideCookieSites');
+      const sideCloudBadge = $('#sideCloudBadge');
+      if (sideCookieStatus && sideCookieDot) {
+        if (s.cookie && s.cookie.present) {
+          const isStale = s.cookie.health === 'stale';
+          sideCookieDot.className = `side-acc-dot ${isStale ? 'is-warn' : 'is-ok'}`;
+          sideCookieStatus.textContent = isStale ? t('sideCookieStale') : t('sideCookieOk');
+          const accParts = [];
+          if (s.cookie.youtubeLoggedIn) accParts.push('YouTube ✓');
+          if (s.cookie.bilibiliLoggedIn) accParts.push(t('cookieBiliLabel'));
+          if (sideCookieSites) sideCookieSites.textContent = accParts.length ? accParts.join(' · ') : `${s.cookie.tokenCount || 0} cookies`;
+        } else {
+          sideCookieDot.className = 'side-acc-dot';
+          sideCookieStatus.textContent = t('sideCookieNone');
+          if (sideCookieSites) sideCookieSites.textContent = 'YouTube · B站 · 抖音';
+        }
+      }
+      if (sideCloudBadge) {
+        sideCloudBadge.classList.toggle('hidden', !(s.cloudSync && s.cloudSync.configured));
       }
       if (typeof s.autoSubdir === 'boolean') dirConfig.autoSubdir = s.autoSubdir;
       if (s.categoryDirs && typeof s.categoryDirs === 'object') dirConfig.categoryDirs = s.categoryDirs;
@@ -1695,8 +1741,15 @@
   let mtTargetTask = null;
   let mtCurrentMode = 'extract-audio';
 
+  const mtTranscribeEngine = $('#mtTranscribeEngine');
+  const mtTranscribeLang = $('#mtTranscribeLang');
+  const mtTranscribeFmt = $('#mtTranscribeFmt');
+  const mtTranscribeOpenSetBtn = $('#mtTranscribeOpenSetBtn');
+  const mtTranscriptPreview = $('#mtTranscriptPreview');
+  const mtPanelTranscribe = $('#mtPanelTranscribe');
+
   function setMediaToolsMode(mode) {
-    mtCurrentMode = ['extract-audio', 'compress', 'trim'].includes(mode) ? mode : 'extract-audio';
+    mtCurrentMode = ['extract-audio', 'compress', 'trim', 'transcribe'].includes(mode) ? mode : 'extract-audio';
     if (mtTabs) {
       mtTabs.querySelectorAll('.mt-tab').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.mtMode === mtCurrentMode);
@@ -1705,7 +1758,16 @@
     if (mtPanelAudio) mtPanelAudio.classList.toggle('hidden', mtCurrentMode !== 'extract-audio');
     if (mtPanelCompress) mtPanelCompress.classList.toggle('hidden', mtCurrentMode !== 'compress');
     if (mtPanelTrim) mtPanelTrim.classList.toggle('hidden', mtCurrentMode !== 'trim');
+    if (mtPanelTranscribe) mtPanelTranscribe.classList.toggle('hidden', mtCurrentMode !== 'transcribe');
+    if (mtTranscriptPreview) { mtTranscriptPreview.classList.add('hidden'); mtTranscriptPreview.textContent = ''; }
     if (mediaToolsMsg) mediaToolsMsg.textContent = '';
+  }
+
+  if (mtTranscribeOpenSetBtn) {
+    mtTranscribeOpenSetBtn.onclick = () => {
+      if (mediaToolsModal) mediaToolsModal.classList.add('hidden');
+      if (typeof openSettings === 'function') openSettings();
+    };
   }
 
   function openMediaToolsModal(task) {
@@ -1747,6 +1809,10 @@
         body.start = sParsed.val;
         body.end = eParsed.val;
         body.fastCopy = mtTrimFastCopy ? mtTrimFastCopy.checked : true;
+      } else if (mtCurrentMode === 'transcribe') {
+        body.engine = mtTranscribeEngine ? mtTranscribeEngine.value : 'auto';
+        body.language = mtTranscribeLang ? mtTranscribeLang.value : 'auto';
+        body.format = mtTranscribeFmt ? mtTranscribeFmt.value : 'srt';
       }
 
       mediaToolsRunBtn.disabled = true;
@@ -1768,6 +1834,16 @@
           return;
         }
         if (d.record) upsertTask(d.record.id, d.record);
+        if (mtCurrentMode === 'transcribe' && d.previewText && mtTranscriptPreview) {
+          mtTranscriptPreview.textContent = d.previewText;
+          mtTranscriptPreview.classList.remove('hidden');
+          if (mediaToolsMsg) {
+            mediaToolsMsg.style.color = 'var(--accent2)';
+            mediaToolsMsg.textContent = t('mtDoneToast', { name: d.fileName });
+          }
+          showToast(t('mtDoneToast', { name: d.fileName }), 'ok');
+          return;
+        }
         if (mediaToolsModal) mediaToolsModal.classList.add('hidden');
         showToast(t('mtDoneToast', { name: d.fileName }), 'ok');
       }).catch((e) => {
@@ -1791,6 +1867,28 @@
     setCookieModalMsg('');
     cookieModal.classList.remove('hidden');
   }
+  const sideCookieManageBtn = $('#sideCookieManageBtn');
+  if (sideCookieManageBtn) sideCookieManageBtn.onclick = openCookieModal;
+
+  const ovOpenDirBtn = $('#ovOpenDirBtn');
+  if (ovOpenDirBtn) ovOpenDirBtn.onclick = () => openFolderBtn?.click();
+  const retryAllFailedBtn = $('#retryAllFailedBtn');
+  if (retryAllFailedBtn) {
+    retryAllFailedBtn.onclick = () => {
+      apiFetch('/api/tasks/retry-failed', { method: 'POST' })
+        .then((r) => r.json())
+        .then((d) => showToast(d.count ? t('toastResumedCount', { n: d.count }) : t('toastNoResume'), 'info'))
+        .catch(() => showToast(t('toastOpFail'), 'err'));
+    };
+  }
+  document.querySelectorAll('.wb-stat[data-wb-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cat = btn.dataset.wbCat;
+      const catEl = catList ? catList.querySelector(`.cat[data-cat="${CSS.escape(cat)}"]`) : null;
+      if (catEl) catEl.click();
+    });
+  });
+
   importCookieBtn.onclick = openCookieModal;
   cookieHint.onclick = openCookieModal;
   cookieCancel.onclick = () => cookieModal.classList.add('hidden');
@@ -1955,10 +2053,81 @@
     };
   }
 
+  const batchModeTabs = $('#batchModeTabs');
+  const batchPanelPlaylist = $('#batchPanelPlaylist');
+  const batchPanelMultilink = $('#batchPanelMultilink');
+  const batchPanelLive = $('#batchPanelLive');
+  const batchSkipDoneCheck = $('#batchSkipDoneCheck');
+  const batchSummaryBar = $('#batchSummaryBar');
+  const multiLinkTextarea = $('#multiLinkTextarea');
+  const multiLinkCount = $('#multiLinkCount');
+  const multiLinkQuality = $('#multiLinkQuality');
+  const multiLinkSubFolder = $('#multiLinkSubFolder');
+  const multiLinkSkipDoneCheck = $('#multiLinkSkipDoneCheck');
+  const liveUrlInput = $('#liveUrlInput');
+  const liveTitleInput = $('#liveTitleInput');
+  const liveSubFolderInput = $('#liveSubFolderInput');
+  const liveSegmentSelect = $('#liveSegmentSelect');
+  const liveMaxDurSelect = $('#liveMaxDurSelect');
+
+  let batchMode = 'playlist';
   let batchItems = [];
   const batchPicked = new Set();
   let lastBatchUrl = '';
   const batchReadyHint = () => esc(batchUrl.value.trim() ? t('batchReadyToParse') : t('batchNoData'));
+
+  function countMultiLinksClient(raw) {
+    const seen = new Set();
+    let dup = 0;
+    const matches = String(raw || '').match(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/gi) || [];
+    for (const m of matches) {
+      const cleaned = m.replace(/[)\].,;!?，。！？、》」』】"']+$/g, '');
+      if (seen.has(cleaned)) dup++;
+      else seen.add(cleaned);
+    }
+    return { count: seen.size, dup };
+  }
+
+  function updateBatchStartButton() {
+    if (batchMode === 'playlist') {
+      batchStart.textContent = t('batchStartBtn', { n: batchPicked.size });
+      batchStart.disabled = batchPicked.size === 0;
+    } else if (batchMode === 'multilink') {
+      const { count } = countMultiLinksClient(multiLinkTextarea ? multiLinkTextarea.value : '');
+      batchStart.textContent = `${t('multiLinkEnqueueBtn')} (${count})`;
+      batchStart.disabled = count === 0;
+    } else {
+      batchStart.textContent = t('liveStartBtn');
+      batchStart.disabled = !(liveUrlInput && liveUrlInput.value.trim());
+    }
+  }
+
+  function setBatchMode(mode) {
+    batchMode = ['playlist', 'multilink', 'live'].includes(mode) ? mode : 'playlist';
+    if (batchModeTabs) {
+      batchModeTabs.querySelectorAll('.mt-tab').forEach((b) => b.classList.toggle('active', b.dataset.batchMode === batchMode));
+    }
+    if (batchPanelPlaylist) batchPanelPlaylist.classList.toggle('hidden', batchMode !== 'playlist');
+    if (batchPanelMultilink) batchPanelMultilink.classList.toggle('hidden', batchMode !== 'multilink');
+    if (batchPanelLive) batchPanelLive.classList.toggle('hidden', batchMode !== 'live');
+    setBatchMsg('', true);
+    updateBatchStartButton();
+  }
+
+  if (batchModeTabs) {
+    batchModeTabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-batch-mode]');
+      if (btn) setBatchMode(btn.dataset.batchMode);
+    });
+  }
+  if (multiLinkTextarea) {
+    multiLinkTextarea.addEventListener('input', () => {
+      const { count, dup } = countMultiLinksClient(multiLinkTextarea.value);
+      if (multiLinkCount) multiLinkCount.textContent = t('multiLinkCountText', { n: count, dup });
+      updateBatchStartButton();
+    });
+  }
+  if (liveUrlInput) liveUrlInput.addEventListener('input', updateBatchStartButton);
 
   function fmtDur(sec) {
     sec = Math.round(sec || 0);
@@ -1990,13 +2159,19 @@
           <input type="checkbox" ${batchPicked.has(i) ? 'checked' : ''} data-i="${i}" />
           <span class="batch-idx">${i + 1}</span>
           <span class="batch-name">${esc(e.title)}</span>
+          ${e.alreadyDownloaded ? `<span class="batch-done-tag">${esc(t('batchAlreadyDoneTag'))}</span>` : ''}
           <span class="batch-meta">${e.duration ? fmtDur(e.duration) : ''}</span>
         </li>`).join('');
     }
     const filtered = kw ? t('batchCountFiltered', { shown: rows.length }) : '';
     batchCount.textContent = t('batchCountSummary', { picked: batchPicked.size, total: batchItems.length, filtered });
-    batchStart.textContent = t('batchStartBtn', { n: batchPicked.size });
-    batchStart.disabled = batchPicked.size === 0;
+    if (batchSummaryBar) {
+      const doneCnt = batchItems.filter((e) => e.alreadyDownloaded).length;
+      batchSummaryBar.textContent = batchItems.length
+        ? t('batchSummaryText', { done: doneCnt, avail: batchItems.length - doneCnt, total: batchItems.length })
+        : '';
+    }
+    updateBatchStartButton();
   }
   async function loadBatch() {
     const url = batchUrl.value.trim();
@@ -2025,6 +2200,11 @@
         const authorCand = cleanFolderClientName(d.author || (batchItems[0] && batchItems[0].author) || '');
         if (authorCand) batchSubFolder.value = authorCand;
       }
+      if (batchSkipDoneCheck && batchSkipDoneCheck.checked) {
+        batchItems.forEach((e, idx) => {
+          if (!e.alreadyDownloaded) batchPicked.add(idx);
+        });
+      }
       updateBatchDirPreview();
       renderBatchList();
       if (!batchItems.length) batchList.innerHTML = `<li class="batch-empty">${esc(t('batchEmptyResult'))}</li>`;
@@ -2037,6 +2217,7 @@
     }
   }
   function openBatch(url, { autoParse = false } = {}) {
+    setBatchMode('playlist');
     const incomingUrl = String(url || '').trim();
     if (incomingUrl) batchUrl.value = incomingUrl;
     const curUrl = batchUrl.value.trim();
@@ -2091,11 +2272,58 @@
   batchNone.onclick = () => { visibleIndexes().forEach((i) => batchPicked.delete(i)); renderBatchList(); };
   batchInvert.onclick = () => { visibleIndexes().forEach((i) => { if (batchPicked.has(i)) batchPicked.delete(i); else batchPicked.add(i); }); renderBatchList(); };
   batchStart.onclick = () => {
+    if (batchMode === 'multilink') {
+      const text = multiLinkTextarea ? multiLinkTextarea.value : '';
+      const baseFmt = batchFormat(multiLinkQuality ? multiLinkQuality.value : 'best');
+      apiFetch('/api/batch/enqueue-links', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          format: baseFmt,
+          subFolder: (multiLinkSubFolder ? multiLinkSubFolder.value : '').trim(),
+          skipDownloaded: multiLinkSkipDoneCheck ? multiLinkSkipDoneCheck.checked : true,
+        }),
+      }).then((r) => r.json()).then((d) => {
+        if (d.error) { setBatchMsg(d.error, false); return; }
+        if (multiLinkTextarea) multiLinkTextarea.value = '';
+        if (multiLinkCount) multiLinkCount.textContent = '0';
+        batchModal.classList.add('hidden');
+        showToast(t('multiLinkEnqueuedToast', { n: d.count || 0, skipped: d.skippedCount || 0 }), 'ok');
+      }).catch((e) => setBatchMsg(t('batchEnqueueErr', { err: e.message }), false));
+      return;
+    }
+
+    if (batchMode === 'live') {
+      const liveUrl = liveUrlInput ? liveUrlInput.value.trim() : '';
+      if (!liveUrl) { setBatchMsg(t('batchNeedUrl'), false); return; }
+      batchStart.disabled = true;
+      apiFetch('/api/live/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: liveUrl,
+          title: liveTitleInput ? liveTitleInput.value.trim() : '',
+          subFolder: liveSubFolderInput ? liveSubFolderInput.value.trim() : '',
+          segmentMinutes: Number(liveSegmentSelect ? liveSegmentSelect.value : 60) || 60,
+          maxDurationMinutes: Number(liveMaxDurSelect ? liveMaxDurSelect.value : 0) || 0,
+        }),
+      }).then((r) => r.json()).then((d) => {
+        if (d.error) { setBatchMsg(d.error, false); return; }
+        if (d.task) upsertTask(d.task.id, d.task);
+        if (liveUrlInput) liveUrlInput.value = '';
+        batchModal.classList.add('hidden');
+        showToast(t('liveStartedToast'), 'ok');
+      }).catch((e) => setBatchMsg(t('batchEnqueueErr', { err: e.message }), false))
+        .finally(() => updateBatchStartButton());
+      return;
+    }
+
     const picked = [...batchPicked].sort((a, b) => a - b);
     if (!picked.length) return;
     const baseFmt = batchFormat(batchQuality.value);
     const items = picked.map((i) => batchItems[i]).filter((e) => e && e.url).map((e) => ({
-      url: e.url, title: e.title, thumbnail: e.cover || '',
+      id: e.id || '', author: e.author || '', url: e.url, title: e.title, thumbnail: e.cover || '',
     }));
     apiFetch('/api/batch/enqueue', {
       method: 'POST',
@@ -2104,11 +2332,12 @@
         items,
         format: baseFmt,
         subFolder: (batchSubFolder ? batchSubFolder.value : '').trim(),
+        skipDownloaded: batchSkipDoneCheck ? batchSkipDoneCheck.checked : true,
       }),
     }).then((r) => r.json()).then((d) => {
       if (d.error) { setBatchMsg(d.error, false); return; }
       batchModal.classList.add('hidden');
-      showToast(t('batchEnqueued', { n: d.count }), 'ok');
+      showToast(t('multiLinkEnqueuedToast', { n: d.count || 0, skipped: d.skippedCount || 0 }), 'ok');
     }).catch((e) => setBatchMsg(t('batchEnqueueErr', { err: e.message }), false));
   };
 
@@ -2140,7 +2369,42 @@
   const cloudAutoPushCheck = $('#cloudAutoPushCheck');
   const cloudPushNowBtn = $('#cloudPushNowBtn');
   const cloudSyncStatusText = $('#cloudSyncStatusText');
+  const filenameTemplateInput = $('#filenameTemplateInput');
+  const filenameTemplatePreview = $('#filenameTemplatePreview');
+  const batchRetryInput = $('#batchRetryInput');
+  const batchIntervalInput = $('#batchIntervalInput');
+  const redownloadMissingCheck = $('#redownloadMissingCheck');
+  const transcribeApiUrlInput = $('#transcribeApiUrlInput');
+  const transcribeApiKeyInput = $('#transcribeApiKeyInput');
+  const transcribeModelInput = $('#transcribeModelInput');
   const settingsSave = $('#settingsSave');
+
+  function updateFilenamePreview() {
+    if (!filenameTemplatePreview) return;
+    const rawTpl = (filenameTemplateInput ? filenameTemplateInput.value : '').trim() || '{title} [{id}]';
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const preview = rawTpl
+      .replace(/\{year\}/gi, String(d.getFullYear()))
+      .replace(/\{month\}/gi, pad(d.getMonth() + 1))
+      .replace(/\{day\}/gi, pad(d.getDate()))
+      .replace(/\{date\}/gi, dateStr)
+      .replace(/\{author\}/gi, '叮咚哥')
+      .replace(/\{title\}/gi, '示例视频标题')
+      .replace(/\{quality\}/gi, '1080p')
+      .replace(/\{id\}/gi, 'a1b2c3d4');
+    filenameTemplatePreview.textContent = `${preview}.mp4`;
+  }
+  if (filenameTemplateInput) filenameTemplateInput.addEventListener('input', updateFilenamePreview);
+  document.querySelectorAll('.tpl-preset[data-tpl]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (filenameTemplateInput) {
+        filenameTemplateInput.value = btn.dataset.tpl;
+        updateFilenamePreview();
+      }
+    });
+  });
   const settingsCancel = $('#settingsCancel');
   const settingsMsg = $('#settingsMsg');
 
@@ -2178,6 +2442,14 @@
       if (cloudSyncTokenInput) cloudSyncTokenInput.value = s.cloudSyncToken || '';
       if (cloudAutoPushCheck) cloudAutoPushCheck.checked = s.cloudAutoPush !== false;
       if (cloudSyncStatusText) cloudSyncStatusText.textContent = '';
+      if (filenameTemplateInput) filenameTemplateInput.value = s.filenameTemplate || '{title} [{id}]';
+      if (batchRetryInput) batchRetryInput.value = String(s.batchRetryTimes ?? 3);
+      if (batchIntervalInput) batchIntervalInput.value = String(s.batchMinIntervalMs ?? 600);
+      if (redownloadMissingCheck) redownloadMissingCheck.checked = s.redownloadMissing !== false;
+      if (transcribeApiUrlInput) transcribeApiUrlInput.value = s.transcribeApiUrl || 'https://api.openai.com/v1/audio/transcriptions';
+      if (transcribeApiKeyInput) transcribeApiKeyInput.value = s.transcribeApiKey || '';
+      if (transcribeModelInput) transcribeModelInput.value = s.transcribeModel || 'whisper-1';
+      updateFilenamePreview();
       if (settingsLangSelect) settingsLangSelect.value = s.language || (I18N ? I18N.getLang() : 'zh-CN');
       if (typeof s.glassOpacity === 'number') applyGlassOpacity(s.glassOpacity, false);
       markThemeChoice();
@@ -2294,6 +2566,13 @@
       cloudSyncUrl: cloudSyncUrlInput ? cloudSyncUrlInput.value.trim() : '',
       cloudSyncToken: cloudSyncTokenInput ? cloudSyncTokenInput.value.trim() : '',
       cloudAutoPush: cloudAutoPushCheck ? cloudAutoPushCheck.checked : true,
+      filenameTemplate: filenameTemplateInput ? (filenameTemplateInput.value.trim() || '{title} [{id}]') : '{title} [{id}]',
+      batchRetryTimes: batchRetryInput ? Math.min(5, Math.max(0, Number(batchRetryInput.value) || 0)) : 3,
+      batchMinIntervalMs: batchIntervalInput ? Math.min(5000, Math.max(0, Number(batchIntervalInput.value) || 0)) : 600,
+      redownloadMissing: redownloadMissingCheck ? redownloadMissingCheck.checked : true,
+      transcribeApiUrl: transcribeApiUrlInput ? transcribeApiUrlInput.value.trim() : '',
+      transcribeApiKey: transcribeApiKeyInput ? transcribeApiKeyInput.value.trim() : '',
+      transcribeModel: transcribeModelInput ? transcribeModelInput.value.trim() : 'whisper-1',
     };
     apiFetch('/api/settings', {
       method: 'POST',
@@ -2423,7 +2702,7 @@
   // ================= 关于软件（About）弹窗 =================
   const APP_META = window.ddAppMeta || {
     appName: 'Magic Download',
-    version: 'v1.49',
+    version: 'v1.50',
     platform: 'Windows',
     languagesDisplay: '简体中文 / English / 日本語 / 한국어',
     updateChannel: 'GitHub Releases',

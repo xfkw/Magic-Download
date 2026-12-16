@@ -19,6 +19,7 @@ import com.xfangmin.magicdownload.data.TaskStatus
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -321,6 +322,7 @@ class DownloadRepository(
 
         try {
             try {
+            try {
                 runAttempt(
                     formatExpr = task.formatId,
                     useCookies = hasCookies,
@@ -364,6 +366,30 @@ class DownloadRepository(
                         allowRemuxVideo = false,
                     )
                 }
+            }
+
+            } catch (nonYtErr: Throwable) {
+                if (!isTransientNetworkError(nonYtErr.message.orEmpty())) throw nonYtErr
+                var lastNetErr: Throwable = nonYtErr
+                var succeeded = false
+                for (attempt in 0 until 2) {
+                    delay(backoffDelayMs(attempt))
+                    workDir.listFiles()?.forEach { it.deleteRecursively() }
+                    try {
+                        runAttempt(
+                            formatExpr = task.formatId,
+                            useCookies = hasCookies,
+                            extraYoutubeClients = if (isYoutube) "android_vr,android,web" else null,
+                            allowRemuxVideo = !task.needsMerge,
+                        )
+                        succeeded = true
+                        break
+                    } catch (retryErr: Throwable) {
+                        lastNetErr = retryErr
+                        if (!isTransientNetworkError(retryErr.message.orEmpty())) throw retryErr
+                    }
+                }
+                if (!succeeded) throw lastNetErr
             }
 
             val finished = workDir.listFiles()
@@ -490,5 +516,23 @@ class DownloadRepository(
 
     suspend fun updateYtDlp(settings: AppSettings): String = withContext(Dispatchers.IO) {
         YtDlpUpdater.update(context, resolveEffectiveProxy(settings))
+    }
+
+    companion object {
+        private val RETRY_DELAYS_MS = longArrayOf(1_000L, 2_000L, 5_000L)
+
+        fun backoffDelayMs(attemptIndex: Int): Long {
+            if (attemptIndex <= 0) return RETRY_DELAYS_MS[0]
+            return RETRY_DELAYS_MS[minOf(attemptIndex, RETRY_DELAYS_MS.lastIndex)]
+        }
+
+        fun isTransientNetworkError(rawErr: String): Boolean {
+            val s = rawErr.lowercase()
+            return listOf(
+                "timed out", "timeout", "http error 429", "http error 502",
+                "http error 503", "http error 504", "connection reset",
+                "broken pipe", "urlopen error", "temporary failure",
+            ).any { s.contains(it) }
+        }
     }
 }

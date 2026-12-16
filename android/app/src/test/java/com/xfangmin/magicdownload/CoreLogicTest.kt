@@ -9,6 +9,7 @@ import com.xfangmin.magicdownload.data.TaskFilter
 import com.xfangmin.magicdownload.data.TaskStatus
 import com.xfangmin.magicdownload.engine.AppUpdater
 import com.xfangmin.magicdownload.engine.CloudCookieSync
+import com.xfangmin.magicdownload.engine.DownloadRepository
 import com.xfangmin.magicdownload.engine.ReleaseAsset
 import com.xfangmin.magicdownload.engine.SpeedSmoother
 import com.xfangmin.magicdownload.engine.YtDlpUpdater
@@ -232,5 +233,16 @@ class CoreLogicTest {
         assertTrue(AppUpdater.isValidApkHeader(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14)))
         assertFalse(AppUpdater.isValidApkHeader(byteArrayOf(0x4D, 0x5A, 0x90.toByte(), 0x00)))
         assertFalse(AppUpdater.isValidApkHeader(byteArrayOf(0x50, 0x4B)))
+    }
+
+    @Test
+    fun `download repository computes tiered backoff delays and classifies transient errors`() {
+        assertEquals(1_000L, DownloadRepository.backoffDelayMs(0))
+        assertEquals(2_000L, DownloadRepository.backoffDelayMs(1))
+        assertEquals(5_000L, DownloadRepository.backoffDelayMs(2))
+        assertEquals(5_000L, DownloadRepository.backoffDelayMs(5))
+        assertTrue(DownloadRepository.isTransientNetworkError("HTTP Error 429: Too Many Requests"))
+        assertTrue(DownloadRepository.isTransientNetworkError("Read timed out"))
+        assertFalse(DownloadRepository.isTransientNetworkError("Video unavailable"))
     }
 }

@@ -1,4 +1,4 @@
-# Magic Download 魔法下载器 (v1.49)
+# Magic Download 魔法下载器 (v1.50)
 
 **免费 · 多线程 · 全平台视频与直链下载工具**（支持 **Windows / macOS / Android**），集成 Apple 液态玻璃主题、四国语言界面、浏览器扩展接管，以及基于 `AES-256-GCM` 端到端加密的自托管云端 Cookie 同步能力。
 
@@ -37,9 +37,11 @@
 - **零信任服务端存储**：采用与同步口令绑定的 `SHA-256` 派生密钥 + `AES-256-GCM` 端到端加密；云端仅存储密文 Blob，服务端无法读取您的 Cookie 明文。
 - **隐私构建隔离**：安卓端私有云地址与同步口令通过 `android/cloud-sync.local.properties`（已被 `.gitignore` 忽略）注入，源码仓库不包含任何个人凭证。
 
-### 6. 全端应用内一键在线升级
-- **PC 桌面端（Windows / macOS）**：启动自动静默检测新版本并点亮「关于」提示红点；「关于 → 检查更新」接入代理与 GitHub Redirect 回退，支持**应用内一键多线程下载安装包（实时进度条）并直接拉起安装程序**，覆盖升级自动保留本地配置与历史。
-- **原生安卓端**：启动静默检测与「关于 → 检查更新」；自动识别真机 `arm64-v8a` 或模拟器 `x86_64` / `universal` 架构，支持代理与国内镜像加速下载 APK 并调用系统安装器一键覆盖升级。
+### 6. 全端应用内一键在线升级 & 工作台高级效率套件 (v1.50)
+- **批量增量去重 + 多行链接队列 + 并发防风控限流/阶梯重试**：二次解析同一频道/UP主自动标记并跳过已下载作品（可选磁盘文件缺失时自动补下）；支持一次粘贴多条混合链接批量排队；支持自定义重试次数与并发随机抖动防风控间隔。
+- **桌面工作台升级**：左侧栏外置「账号/Cookie 状态卡」与云端同步状态；任务区顶部新增「今日已保存 / 进行中 / 需关注」概览条、快捷目录入口与「一键重试全部失败」。
+- **自定义文件名模板 + 直播分段录制 + 语音转字幕**：支持 `{date}_{author}_{title}_{quality}_{id}` 等自由组合模板；支持直播间 / `.m3u8` / `.flv` 自动分段录制 MP4（防止断网损坏）；媒体工具箱新增语音识别生成 `.srt` / `.txt` 字幕。
+- **全端应用内一键在线升级**：PC 端（Windows / macOS）与 Android 端均支持静默红点提醒、代理与镜像容错下载，自动匹配平台/CPU 架构并在应用内拉起覆盖升级。
 
 ---
 
@@ -49,9 +51,9 @@
 
 | 平台 | 文件名 | 说明 |
 | --- | --- | --- |
-| **Windows (x64)** | `Magic-Download-Windows-v1.49-Setup.exe` | 一键自解压安装包，自动安装到 `%LOCALAPPDATA%\Magic Download`（无需管理员权限），升级自动迁移并保留本地配置与历史记录 |
-| **Android 真机（推荐）** | `Magic-Download-Android-v1.49-arm64.apk` | 适用绝大多数现代安卓手机（仅含 `arm64-v8a`，体积更小） |
-| **Android 模拟器 / 全架构** | `Magic-Download-Android-v1.49-universal.apk` | 包含全架构二进制，兼容雷电 / MuMu / BlueStacks 等 `x86_64` 模拟器及所有安卓真机 |
+| **Windows (x64)** | `Magic-Download-Windows-v1.50-Setup.exe` | 一键自解压安装包，自动安装到 `%LOCALAPPDATA%\Magic Download`（无需管理员权限），升级自动迁移并保留本地配置与历史记录 |
+| **Android 真机（推荐）** | `Magic-Download-Android-v1.50-arm64.apk` | 适用绝大多数现代安卓手机（仅含 `arm64-v8a`，体积更小） |
+| **Android 模拟器 / 全架构** | `Magic-Download-Android-v1.50-universal.apk` | 包含全架构二进制，兼容雷电 / MuMu / BlueStacks 等 `x86_64` 模拟器及所有安卓真机 |
 | **macOS** | 见 [MACOS-BUILD.md](MACOS-BUILD.md) | 支持通过 GitHub Actions 云端自动构建 Apple Silicon (`arm64`) 与 Intel (`x64`) `.dmg` / `.zip` |
 
 > **Windows 卸载方式**：系统「设置 → 应用 → Magic Download → 卸载」，或运行安装目录下的 `Uninstall-Magic-Download.bat`。

@@ -19,6 +19,10 @@ import {
   IS_WIN, IS_MAC, resolveBinaryPaths, buildSpawnPath, parseScutilProxyOutput,
   killProcessTree, openPathInOS, getBrowserDefsForPlatform, getInstalledCookieBrowsers,
 } from './platform.js';
+import {
+  normalizeMediaKey, parseMultiLinkText, createRateLimiter,
+  executeWithRetry, classifyFailureReason, aggregateReasons, renderFilenameTemplate,
+} from './batch-tools.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -139,6 +143,13 @@ const DEFAULT_SETTINGS = {
   cloudSyncUrl: '',
   cloudSyncToken: '',
   cloudAutoPush: true,
+  filenameTemplate: '{title} [{id}]',
+  batchRetryTimes: 3,
+  batchMinIntervalMs: 600,
+  redownloadMissing: true,
+  transcribeApiUrl: 'https://api.openai.com/v1/audio/transcriptions',
+  transcribeApiKey: '',
+  transcribeModel: 'whisper-1',
 };
 
 const DOMESTIC_HOSTS = [
@@ -358,6 +369,13 @@ function getSettings() {
     cloudSyncUrl: typeof raw.cloudSyncUrl === 'string' ? raw.cloudSyncUrl.trim().replace(/\/+$/, '') : '',
     cloudSyncToken: typeof raw.cloudSyncToken === 'string' ? raw.cloudSyncToken.trim() : '',
     cloudAutoPush: typeof raw.cloudAutoPush === 'boolean' ? raw.cloudAutoPush : true,
+    filenameTemplate: (typeof raw.filenameTemplate === 'string' && raw.filenameTemplate.trim()) ? raw.filenameTemplate.trim().slice(0, 120) : DEFAULT_SETTINGS.filenameTemplate,
+    batchRetryTimes: Number.isFinite(parseInt(raw.batchRetryTimes, 10)) ? Math.min(5, Math.max(0, parseInt(raw.batchRetryTimes, 10))) : DEFAULT_SETTINGS.batchRetryTimes,
+    batchMinIntervalMs: Number.isFinite(parseInt(raw.batchMinIntervalMs, 10)) ? Math.min(5000, Math.max(0, parseInt(raw.batchMinIntervalMs, 10))) : DEFAULT_SETTINGS.batchMinIntervalMs,
+    redownloadMissing: typeof raw.redownloadMissing === 'boolean' ? raw.redownloadMissing : true,
+    transcribeApiUrl: (typeof raw.transcribeApiUrl === 'string' && raw.transcribeApiUrl.trim()) ? raw.transcribeApiUrl.trim().replace(/\/+$/, '') : DEFAULT_SETTINGS.transcribeApiUrl,
+    transcribeApiKey: typeof raw.transcribeApiKey === 'string' ? raw.transcribeApiKey.trim() : '',
+    transcribeModel: (typeof raw.transcribeModel === 'string' && raw.transcribeModel.trim()) ? raw.transcribeModel.trim() : DEFAULT_SETTINGS.transcribeModel,
   };
 }
 
@@ -1090,10 +1108,11 @@ let activeVideoCount = 0;
 function videoSnapshot(task) {
   return {
     id: task.id,
-    kind: 'yt',
+    kind: task.kind || 'yt',
     type: task.type || 'video',
     url: task.url,
     title: task.title || '视频',
+    author: task.author || '',
     thumbnail: task.thumbnail || '',
     fileName: task.fileName || '',
     filePath: task.status === 'completed' && task.fileName ? join(task.downloadsDir || DOWNLOADS_DIR, task.fileName) : '',
@@ -1110,6 +1129,7 @@ function videoSnapshot(task) {
     eta: task.eta || '',
     size: task.size || 0,
     error: task.error || '',
+    errorCategory: task.errorCategory || '',
     createdAt: task.createdAt,
   };
 }
@@ -1162,17 +1182,70 @@ function schedulePersistTasks() {
   }, 800);
 }
 
+const batchRateLimiter = createRateLimiter({ minIntervalMs: 600, maxJitterMs: 500 });
+
+function buildCompletedMediaIndex({ redownloadMissing = true } = {}) {
+  const idx = new Map();
+  for (const h of history) {
+    if (!h || h.status !== 'completed') continue;
+    const key = normalizeMediaKey(h.url, h.mediaId || '');
+    if (!key) continue;
+    const fp = resolveHistoryFilePath(h);
+    const existsOnDisk = !!(fp && existsSync(fp));
+    if (redownloadMissing && !existsOnDisk) continue;
+    if (!idx.has(key)) {
+      idx.set(key, {
+        filePath: fp || '',
+        fileName: h.fileName || '',
+        existsOnDisk,
+        createdAt: h.createdAt || 0,
+      });
+    }
+  }
+  return idx;
+}
+
+function buildActiveMediaKeySet() {
+  const keys = new Set();
+  for (const t of tasks.values()) {
+    if (['queued', 'downloading', 'merging', 'paused'].includes(t.status)) {
+      const k = normalizeMediaKey(t.url, t.mediaId || '');
+      if (k) keys.add(k);
+    }
+  }
+  for (const gt of generic.tasks.values()) {
+    if (['queued', 'downloading', 'paused'].includes(gt.status)) {
+      const k = normalizeMediaKey(gt.url);
+      if (k) keys.add(k);
+    }
+  }
+  return keys;
+}
+
 function pumpVideoQueue() {
-  const maxC = getSettings().maxConcurrent;
+  const s = getSettings();
+  const maxC = s.maxConcurrent;
+  batchRateLimiter.updateConfig({
+    minIntervalMs: s.batchMinIntervalMs,
+    maxJitterMs: Math.min(500, Math.max(120, Math.round(s.batchMinIntervalMs * 0.6))),
+  });
   while (activeVideoCount < maxC && videoQueue.length > 0) {
     const task = videoQueue.shift();
     if (!task || task.status === 'cancelled' || task.status === 'paused' || task._running) continue;
+    const needRateLimit = activeVideoCount > 0 || videoQueue.length > 0 || task._fromBatch;
     activeVideoCount++;
-    runTaskDownload(task)
+    (async () => {
+      if (needRateLimit) {
+        await batchRateLimiter.acquire();
+        if (task.status === 'cancelled' || task.status === 'paused') return;
+      }
+      await runTaskDownload(task);
+    })()
       .catch((e) => {
         task.status = 'error';
         task.error = String(e?.message || e);
-        finishClients(task, { type: 'error', message: task.error });
+        task.errorCategory = classifyFailureReason(task.error);
+        finishClients(task, { type: 'error', message: task.error, errorCategory: task.errorCategory });
       })
       .finally(() => {
         activeVideoCount = Math.max(0, activeVideoCount - 1);
@@ -1258,7 +1331,8 @@ function infoErrorMessage(err) {
 const recentDiagLogs = [];
 function redactSecrets(text) {
   return String(text || '')
-    .replace(/([a-zA-Z0-9_-]*(?:cookie|authorization|token|password|dd-token|passwd|secret)[a-zA-Z0-9_-]*\s*[:=]\s*)[^\s;,&\r\n]+/gi, '$1[REDACTED]')
+    .replace(/([a-zA-Z0-9_-]*(?:cookie|authorization|token|password|dd-token|passwd|secret|apikey|api_key)[a-zA-Z0-9_-]*\s*[:=]\s*)[^\s;,&\r\n]+/gi, '$1[REDACTED]')
+    .replace(/sk-[a-zA-Z0-9_-]{10,}/g, 'sk-[REDACTED]')
     .replace(/(:\/\/)([^:@/\s]+):([^@/\s]+)@/g, '$1[REDACTED]:[REDACTED]@');
 }
 function pushDiagLog(level, msg) {
@@ -1290,7 +1364,7 @@ function parseClipSeconds(v) {
 function createTask({
   url, format, type, needsMerge, title, thumbnail = '', quality = '', taskId, estSize,
   subtitleMode = 'none', embedSubs = true, embedMeta = false, clipStart = '', clipEnd = '',
-  subFolder = '',
+  subFolder = '', author = '', mediaId = '', kind = 'yt', fromBatch = false,
 }) {
   const id = taskId || crypto.randomUUID().slice(0, 8);
   const taskType = type || 'video';
@@ -1306,11 +1380,16 @@ function createTask({
   }
   const task = {
     id,
+    kind,
     url,
     format,
     type: type || 'video',
     needsMerge: needsMerge === 'true' || needsMerge === true,
     title: title || 'video',
+    author: String(author || '').trim(),
+    mediaId: String(mediaId || '').trim(),
+    subFolder: String(subFolder || '').trim(),
+    _fromBatch: !!fromBatch,
     thumbnail: thumbnail || '',
     quality: displayQuality,
     subtitleMode: safeSubMode,
@@ -1334,6 +1413,7 @@ function createTask({
     child: null,
     sseClients: new Set(),
     error: '',
+    errorCategory: '',
     _err: '',
     _running: false,
     createdAt: Date.now(),
@@ -1701,10 +1781,21 @@ async function findTaskFile(task) {
 
 function renameToReadableFile(srcPath, task) {
   const ext = extname(srcPath) || (task.type === 'audio' ? '.mp3' : '.mp4');
-  const safeTitle = sanitizeTitleForFilename(task.title, task.id);
-  const candidate = `${safeTitle} [${task.id}]${ext}`;
-  const dstPath = join(dirname(srcPath), candidate);
+  const s = getSettings();
+  const baseStem = renderFilenameTemplate(s.filenameTemplate, {
+    title: task.title,
+    author: task.author || task.subFolder || '',
+    id: task.mediaId || task.id,
+    quality: task.quality || '',
+    date: new Date(task.createdAt || Date.now()),
+  });
+  let candidate = `${baseStem}${ext}`;
+  let dstPath = join(dirname(srcPath), candidate);
   if (srcPath === dstPath) return srcPath;
+  if (existsSync(dstPath)) {
+    candidate = `${baseStem}_${task.id}${ext}`;
+    dstPath = join(dirname(srcPath), candidate);
+  }
   try {
     if (existsSync(dstPath)) unlinkSync(dstPath);
     renameSync(srcPath, dstPath);
@@ -1780,15 +1871,38 @@ async function runTaskDownload(task) {
     }
 
     if (code !== 0 && task.status !== 'paused' && task.status !== 'cancelled' && isTransientNet(task._err)) {
-      task.stageLabel = '断点自动重试 (3/3)…';
-      task._speedTracker.reset();
-      task.speed = 0;
-      task.eta = '';
-      broadcast(task, { type: 'status', status: 'downloading', stageLabel: task.stageLabel, percent: task.percent || 0, speed: 0, eta: '' });
-      await new Promise((r) => setTimeout(r, 2500));
-      if (task.status !== 'paused' && task.status !== 'cancelled') {
-        task._err = '';
-        code = await attemptStream(curCookies, { impersonate: true }, buildDownloadArgs(task, { useAria2: false, infoJsonPath: null }), task);
+      const retryCount = getSettings().batchRetryTimes;
+      if (retryCount > 0) {
+        try {
+          code = await executeWithRetry(async (attempt) => {
+            if (attempt === 0) {
+              throw new Error(task._err || 'transient');
+            }
+            if (task.status === 'paused' || task.status === 'cancelled') return 1;
+            task._err = '';
+            const c = await attemptStream(curCookies, { impersonate: true }, buildDownloadArgs(task, { useAria2: false, infoJsonPath: null }), task);
+            if (c !== 0) {
+              const e = new Error(task._err || `yt-dlp exited ${c}`);
+              e.exitCode = c;
+              throw e;
+            }
+            return 0;
+          }, {
+            maxRetries: retryCount,
+            delaysMs: [1000, 2000, 5000],
+            shouldRetry: () => task.status !== 'paused' && task.status !== 'cancelled' && isTransientNet(task._err),
+            onRetry: async (retryIdx, totalRetries, delayMs) => {
+              task.stageLabel = `退避重试 (${retryIdx}/${totalRetries})…`;
+              task._speedTracker.reset();
+              task.speed = 0;
+              task.eta = '';
+              broadcast(task, { type: 'status', status: 'downloading', stageLabel: task.stageLabel, percent: task.percent || 0, speed: 0, eta: '' });
+              pushDiagLog('info', `task ${task.id} retry ${retryIdx}/${totalRetries} in ${delayMs}ms`);
+            },
+          });
+        } catch (retryErr) {
+          code = retryErr?.exitCode || 1;
+        }
       }
     }
   } catch (e) {
@@ -1850,7 +1964,8 @@ async function runTaskDownload(task) {
   pushDiagLog('error', `download fail id=${task.id} url=${task.url} err=${(task._err || '').slice(-400)}`);
   console.error(`[download fail] id=${task.id} url=${task.url}\n${task._err.slice(-2000)}`);
   task.error = (task._err || '下载失败').split('\n').filter(Boolean).pop()?.slice(0, 400) || '下载失败';
-  finishClients(task, { type: 'error', message: task.error });
+  task.errorCategory = classifyFailureReason(task.error);
+  finishClients(task, { type: 'error', message: task.error, errorCategory: task.errorCategory });
 }
 
 function sendSnapshot(task, res) {
@@ -2001,9 +2116,10 @@ app.post('/api/tasks/pause-all', requireAuth, (req, res) => {
 app.post('/api/tasks/resume-all', requireAuth, (req, res) => {
   let count = 0;
   for (const task of tasks.values()) {
-    if (['paused', 'error'].includes(task.status) && !task._running) {
+    if (['paused', 'error'].includes(task.status) && !task._running && task.kind !== 'live') {
       task.status = 'queued';
       task.error = '';
+      task.errorCategory = '';
       if (!videoQueue.includes(task)) videoQueue.push(task);
       broadcast(task, { type: 'status', status: 'queued', percent: task.percent });
       count++;
@@ -2018,6 +2134,30 @@ app.post('/api/tasks/resume-all', requireAuth, (req, res) => {
   }
   schedulePersistTasks();
   res.json({ success: true, count });
+});
+
+app.post('/api/tasks/retry-failed', requireAuth, (_req, res) => {
+  let count = 0;
+  for (const task of tasks.values()) {
+    if (task.status === 'error' && !task._running && task.kind !== 'live') {
+      task.status = 'queued';
+      task.error = '';
+      task.errorCategory = '';
+      task.stageLabel = '';
+      if (!videoQueue.includes(task)) videoQueue.push(task);
+      broadcast(task, { type: 'status', status: 'queued', percent: task.percent });
+      count++;
+    }
+  }
+  pumpVideoQueue();
+  for (const task of generic.tasks.values()) {
+    if (task.status === 'error' && !task._running) {
+      generic.resume(task);
+      count++;
+    }
+  }
+  schedulePersistTasks();
+  res.json({ ok: true, count });
 });
 
 // ---------- Video download control endpoints ----------
@@ -2060,30 +2200,373 @@ app.post('/api/download/start', (req, res) => {
 });
 
 app.post('/api/batch/enqueue', (req, res) => {
-  const { items, format, subFolder = '' } = req.body || {};
+  const { items, format, subFolder = '', skipDownloaded = true, redownloadMissing } = req.body || {};
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: '缺少要下载的视频列表' });
   }
+  const s = getSettings();
+  const effectiveRedownloadMissing = typeof redownloadMissing === 'boolean' ? redownloadMissing : s.redownloadMissing;
+  const completedIdx = skipDownloaded ? buildCompletedMediaIndex({ redownloadMissing: effectiveRedownloadMissing }) : new Map();
+  const activeSet = buildActiveMediaKeySet();
+
   const fmt = format || {};
   const taskIds = [];
+  const records = [];
+  let skippedCount = 0;
+
   for (const item of items) {
     if (!item || !item.url) continue;
+    const key = normalizeMediaKey(item.url, item.id || '');
+    if (skipDownloaded && key && completedIdx.has(key)) {
+      skippedCount++;
+      records.push({ status: 'skipped', reason: 'already_downloaded' });
+      continue;
+    }
+    if (key && activeSet.has(key)) {
+      skippedCount++;
+      records.push({ status: 'skipped', reason: 'already_in_queue' });
+      continue;
+    }
+    if (key) activeSet.add(key);
     const task = createTask({
       url: item.url,
       format: fmt.formatId || 'bestvideo+bestaudio/best',
       type: fmt.type || 'video',
       needsMerge: fmt.needsMerge !== false,
       title: item.title || '视频',
+      author: item.author || '',
+      mediaId: item.id || '',
       thumbnail: item.thumbnail || item.cover || '',
       quality: fmt.quality || '最佳',
       estSize: 0,
       subFolder: item.subFolder || subFolder || '',
+      fromBatch: true,
     });
     videoQueue.push(task);
     taskIds.push(task.id);
+    records.push({ status: 'enqueued' });
   }
   pumpVideoQueue();
-  res.json({ ok: true, count: taskIds.length, taskIds });
+  res.json({
+    ok: true,
+    count: taskIds.length,
+    skippedCount,
+    taskIds,
+    reasonSummary: aggregateReasons(records),
+  });
+});
+
+app.post('/api/batch/enqueue-links', (req, res) => {
+  const { text = '', format, subFolder = '', skipDownloaded = true, redownloadMissing } = req.body || {};
+  const parsed = parseMultiLinkText(text);
+  if (!parsed.urls.length) {
+    return res.status(400).json({ error: '未从输入内容中识别到有效的 http(s) 链接' });
+  }
+  const s = getSettings();
+  const effectiveRedownloadMissing = typeof redownloadMissing === 'boolean' ? redownloadMissing : s.redownloadMissing;
+  const completedIdx = skipDownloaded ? buildCompletedMediaIndex({ redownloadMissing: effectiveRedownloadMissing }) : new Map();
+  const activeSet = buildActiveMediaKeySet();
+
+  const fmt = format || {};
+  const directFileRe = /\.(zip|rar|7z|tar|gz|iso|exe|msi|dmg|pkg|deb|rpm|apk|ipa|pdf|docx?|xlsx?|pptx?|mp3|flac|wav|m4a|aac|ogg|mp4|mkv|webm|mov|avi|flv)$/i;
+  const videoHostRe = /(youtube\.com|youtu\.be|bilibili\.com|b23\.tv|douyin\.com|iesdouyin\.com|tiktok\.com|instagram\.com|twitter\.com|x\.com|twitch\.tv|xiaohongshu\.com)/i;
+  const taskIds = [];
+  const records = [];
+  let skippedCount = parsed.duplicateCount;
+  for (let i = 0; i < parsed.duplicateCount; i++) {
+    records.push({ status: 'skipped', reason: 'duplicate_in_input' });
+  }
+
+  for (const url of parsed.urls) {
+    const key = normalizeMediaKey(url);
+    if (skipDownloaded && key && completedIdx.has(key)) {
+      skippedCount++;
+      records.push({ status: 'skipped', reason: 'already_downloaded' });
+      continue;
+    }
+    if (key && activeSet.has(key)) {
+      skippedCount++;
+      records.push({ status: 'skipped', reason: 'already_in_queue' });
+      continue;
+    }
+    if (key) activeSet.add(key);
+
+    let isDirect = false;
+    try {
+      const u = new URL(url);
+      isDirect = directFileRe.test(u.pathname) && !videoHostRe.test(u.hostname);
+    } catch {}
+
+    if (isDirect) {
+      const gt = generic.start({ url, subFolder, autoStart: true });
+      taskIds.push(gt.id);
+    } else {
+      const task = createTask({
+        url,
+        format: fmt.formatId || 'bestvideo+bestaudio/best',
+        type: fmt.type || 'video',
+        needsMerge: fmt.needsMerge !== false,
+        title: url,
+        quality: fmt.quality || '最佳',
+        subFolder: subFolder || '',
+        fromBatch: true,
+      });
+      videoQueue.push(task);
+      taskIds.push(task.id);
+    }
+    records.push({ status: 'enqueued' });
+  }
+  pumpVideoQueue();
+  res.json({
+    ok: true,
+    count: taskIds.length,
+    skippedCount,
+    duplicateInInputCount: parsed.duplicateCount,
+    invalidLineCount: parsed.invalidLines,
+    taskIds,
+    reasonSummary: aggregateReasons(records),
+  });
+});
+
+// ---------- Live Stream Segmented Recording ----------
+function formatElapsedLabel(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const p = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${p(m)}:${p(r)}` : `${p(m)}:${p(r)}`;
+}
+
+app.post('/api/live/start', requireAuth, async (req, res) => {
+  const { url = '', title = '', segmentMinutes = 60, maxDurationMinutes = 0, subFolder = '' } = req.body || {};
+  const liveUrl = String(url || '').trim();
+  if (!liveUrl || !/^https?:\/\//i.test(liveUrl)) {
+    return res.status(400).json({ error: '请输入有效的直播间或直播流 http(s) 链接' });
+  }
+  if (!existsSync(FFMPEG_PATH)) {
+    return res.status(500).json({ error: '未找到内置 FFmpeg 组件' });
+  }
+
+  let streamUrl = liveUrl;
+  let resolvedTitle = String(title || '').trim();
+  let authorName = '';
+  const isDirectStream = /\.(m3u8|flv|ts)(\?|$)/i.test(liveUrl);
+
+  if (!isDirectStream) {
+    const useCookies = existsSync(COOKIES_FILE);
+    const tmpCookie = useCookies ? prepareTempCookiesFile() : null;
+    try {
+      const base = buildBaseArgs(useCookies, { cookieFilePath: tmpCookie, targetUrl: liveUrl });
+      const { stdout } = await execFileAsync(YT_DLP_PATH, base.concat(['--dump-json', '--no-warnings', liveUrl]), {
+        maxBuffer: 32 * 1024 * 1024,
+        timeout: 30000,
+        windowsHide: true,
+        env: spawnEnv,
+      });
+      const firstLine = String(stdout || '').split('\n').find((l) => l.trim().startsWith('{'));
+      if (firstLine) {
+        const info = JSON.parse(firstLine);
+        resolvedTitle = resolvedTitle || info.title || info.fulltitle || '';
+        authorName = info.uploader || info.channel || '';
+        if (info.url && /^https?:/i.test(info.url)) {
+          streamUrl = info.url;
+        } else if (Array.isArray(info.formats)) {
+          const picked = [...info.formats].reverse().find((f) => f && f.url && /^https?:/i.test(f.url));
+          if (picked) streamUrl = picked.url;
+        }
+      }
+    } catch (err) {
+      return res.status(500).json({ error: '解析直播流失败：' + (infoErrorMessage(err) || err.message) });
+    } finally {
+      cleanupTempFile(tmpCookie);
+    }
+  }
+
+  const segMin = Math.min(180, Math.max(5, parseInt(segmentMinutes, 10) || 60));
+  const maxMin = Math.min(720, Math.max(0, parseInt(maxDurationMinutes, 10) || 0));
+  const targetSub = String(subFolder || '').trim() || sanitizeTitleForFilename(authorName || '直播录制');
+  const displayTitle = resolvedTitle || `直播录制_${crypto.randomUUID().slice(0, 4)}`;
+
+  const task = createTask({
+    url: liveUrl,
+    format: 'live',
+    type: 'video',
+    needsMerge: false,
+    title: displayTitle,
+    author: authorName,
+    quality: `直播录制 · ${segMin}m分段`,
+    subFolder: targetSub,
+    kind: 'live',
+  });
+
+  const targetDir = task.downloadsDir;
+  mkdirSync(targetDir, { recursive: true });
+  const prefix = `${sanitizeTitleForFilename(displayTitle, task.id)}_${task.id}`;
+  const outPattern = join(targetDir, `${prefix}_%Y%m%d_%H%M%S.mp4`);
+
+  const proxy = getProxyForUrl(streamUrl);
+  const ffArgs = [
+    '-hide_banner', '-loglevel', 'warning',
+    '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
+    ...(proxy && /^http/i.test(proxy) ? ['-http_proxy', proxy] : []),
+    '-i', streamUrl,
+    '-c', 'copy',
+    '-f', 'segment',
+    '-segment_time', String(segMin * 60),
+    '-reset_timestamps', '1',
+    '-strftime', '1',
+    '-segment_format', 'mp4',
+    '-movflags', '+faststart',
+    outPattern,
+  ];
+
+  const child = spawn(FFMPEG_PATH, ffArgs, { env: spawnEnv, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+  task.child = child;
+  task._running = true;
+  task._livePrefix = prefix;
+  task._liveUserStop = false;
+  task.status = 'downloading';
+  task.stageLabel = '直播录制中 00:00';
+  broadcast(task, { type: 'status', status: 'downloading', stageLabel: task.stageLabel, percent: 0 });
+
+  const startedAt = Date.now();
+  let ffErr = '';
+  child.stderr?.on('data', (chunk) => {
+    ffErr = (ffErr + chunk.toString('utf8')).slice(-800);
+  });
+
+  const listSegments = () => {
+    try {
+      return readdirSync(targetDir)
+        .filter((n) => n.startsWith(prefix + '_') && /\.mp4$/i.test(n))
+        .map((n) => join(targetDir, n))
+        .sort();
+    } catch {
+      return [];
+    }
+  };
+
+  let prevBytes = 0;
+  let prevAt = startedAt;
+  const monitor = setInterval(() => {
+    if (!task._running) return;
+    const now = Date.now();
+    const segs = listSegments();
+    let totalBytes = 0;
+    for (const p of segs) {
+      try { totalBytes += statSync(p).size; } catch {}
+    }
+    const dt = Math.max(0.5, (now - prevAt) / 1000);
+    const speed = Math.max(0, Math.round((totalBytes - prevBytes) / dt));
+    prevBytes = totalBytes;
+    prevAt = now;
+    task.downloaded = totalBytes;
+    task.total = totalBytes;
+    task.speed = speed;
+    task.stageLabel = `直播录制中 ${formatElapsedLabel((now - startedAt) / 1000)} (${segs.length}段)`;
+    broadcast(task, {
+      type: 'progress',
+      percent: 0,
+      downloaded: totalBytes,
+      total: totalBytes,
+      speed,
+      eta: '',
+      stageLabel: task.stageLabel,
+      status: 'downloading',
+    });
+  }, 1500);
+
+  let maxTimer = null;
+  if (maxMin > 0) {
+    maxTimer = setTimeout(() => {
+      task._stopLive?.();
+    }, maxMin * 60 * 1000);
+  }
+
+  task._stopLive = () => {
+    if (!task._running) return;
+    task._liveUserStop = true;
+    try { child.stdin?.write('q\n'); } catch {}
+    setTimeout(() => {
+      if (task._running) killProcessTree(child);
+    }, 5000);
+  };
+  task._kill = task._stopLive;
+
+  child.on('close', (code) => {
+    clearInterval(monitor);
+    if (maxTimer) clearTimeout(maxTimer);
+    task._running = false;
+    task.child = null;
+
+    const segs = listSegments().filter((p) => {
+      try { return statSync(p).size > 0; } catch { return false; }
+    });
+
+    if (segs.length > 0 && (task._liveUserStop || code === 0 || code === 255)) {
+      let totalSize = 0;
+      for (const segPath of segs) {
+        let sz = 0;
+        try { sz = statSync(segPath).size; } catch {}
+        totalSize += sz;
+        const fName = basename(segPath);
+        const recId = segs.length === 1 ? task.id : `${task.id}_${basename(segPath, '.mp4').slice(-6)}`;
+        addHistory({
+          id: recId,
+          title: segs.length > 1 ? `${task.title} (${fName.slice(-10, -4)})` : task.title,
+          quality: task.quality,
+          type: 'video',
+          fileName: fName,
+          filePath: segPath,
+          url: task.url,
+          thumbnail: '',
+          ext: 'mp4',
+          size: sz,
+          createdAt: Date.now(),
+          status: 'completed',
+        });
+      }
+      const lastSeg = segs[segs.length - 1];
+      task.status = 'completed';
+      task.stageLabel = '';
+      task.fileName = basename(lastSeg);
+      task.size = totalSize;
+      task.downloaded = totalSize;
+      task.total = totalSize;
+      task.percent = 100;
+      task.speed = 0;
+      finishClients(task, {
+        type: 'done',
+        id: task.id,
+        fileName: task.fileName,
+        filePath: lastSeg,
+        size: totalSize,
+        title: task.title,
+        quality: task.quality,
+        mediaType: 'video',
+      });
+      return;
+    }
+
+    task.status = 'error';
+    task.speed = 0;
+    task.error = ffErr.split('\n').filter(Boolean).pop()?.slice(0, 300) || '直播录制已中断或未收到流数据';
+    task.errorCategory = classifyFailureReason(task.error);
+    finishClients(task, { type: 'error', message: task.error, errorCategory: task.errorCategory });
+  });
+
+  res.json({ ok: true, taskId: task.id, task: videoSnapshot(task) });
+});
+
+app.post('/api/live/stop', requireAuth, (req, res) => {
+  const id = String(req.body?.taskId || '').trim();
+  const task = tasks.get(id);
+  if (!task || task.kind !== 'live') {
+    return res.status(404).json({ error: '未找到进行中的直播录制任务' });
+  }
+  task._stopLive?.();
+  res.json({ ok: true, stopping: true, taskId: id });
 });
 
 app.post('/api/download/pause', (req, res) => {
@@ -2274,17 +2757,37 @@ app.get('/api/playlist', async (req, res) => {
   if (!url) return res.status(400).json({ error: '缺少 url 参数' });
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 500);
   try {
+    const s = getSettings();
+    const completedIdx = buildCompletedMediaIndex({ redownloadMissing: s.redownloadMissing });
+    const annotateEntries = (rawEntries) => {
+      let alreadyDownloadedCount = 0;
+      const list = (rawEntries || []).map((e) => {
+        const key = normalizeMediaKey(e.url, e.id || '');
+        const hit = key ? completedIdx.get(key) : null;
+        if (hit) alreadyDownloadedCount++;
+        return {
+          ...e,
+          mediaKey: key,
+          alreadyDownloaded: !!hit,
+          existingFileName: hit?.fileName || '',
+        };
+      });
+      return { list, alreadyDownloadedCount };
+    };
+
     if (isBilibiliSpace(url)) {
       const uid = bilibili.parseUid(url);
       if (!uid) return res.status(400).json({ error: '无法从该链接解析出 UP主 ID（形如 space.bilibili.com/123456）' });
       const r = await bilibili.listUserVideos(uid, limit);
+      const { list, alreadyDownloadedCount } = annotateEntries(r.entries);
       return res.json({
         source: 'bilibili',
         title: r.author ? `${r.author} · 投稿视频` : 'B站 UP主 投稿',
         author: r.author || r.entries?.[0]?.author || '',
         total: r.total,
-        count: r.entries.length,
-        entries: r.entries,
+        count: list.length,
+        alreadyDownloadedCount,
+        entries: list,
       });
     }
 
@@ -2322,13 +2825,15 @@ app.get('/api/playlist', async (req, res) => {
         views: j.view_count || 0,
       });
     }
+    const { list, alreadyDownloadedCount } = annotateEntries(entries);
     res.json({
       source: 'yt-dlp',
       title: '',
-      author: entries.find((e) => e.author)?.author || '',
-      total: entries.length,
-      count: entries.length,
-      entries,
+      author: list.find((e) => e.author)?.author || '',
+      total: list.length,
+      count: list.length,
+      alreadyDownloadedCount,
+      entries: list,
     });
   } catch (err) {
     const msg = String(err && err.message ? err.message : err);
@@ -2787,6 +3292,47 @@ app.post('/api/settings', requireAuth, (req, res) => {
       patch.cloudAutoPush = body.cloudAutoPush;
     }
 
+    if (typeof body.filenameTemplate === 'string') {
+      const ft = body.filenameTemplate.trim().slice(0, 120);
+      patch.filenameTemplate = ft || DEFAULT_SETTINGS.filenameTemplate;
+    }
+
+    if (body.batchRetryTimes !== undefined) {
+      const br = parseInt(body.batchRetryTimes, 10);
+      if (!isFinite(br) || br < 0 || br > 5) {
+        return res.status(400).json({ error: '批量失败自动重试次数需在 0–5 之间' });
+      }
+      patch.batchRetryTimes = br;
+    }
+
+    if (body.batchMinIntervalMs !== undefined) {
+      const bi = parseInt(body.batchMinIntervalMs, 10);
+      if (!isFinite(bi) || bi < 0 || bi > 5000) {
+        return res.status(400).json({ error: '批量限流间隔需在 0–5000 ms 之间' });
+      }
+      patch.batchMinIntervalMs = bi;
+    }
+
+    if (typeof body.redownloadMissing === 'boolean') {
+      patch.redownloadMissing = body.redownloadMissing;
+    }
+
+    if (typeof body.transcribeApiUrl === 'string') {
+      const tu = body.transcribeApiUrl.trim().replace(/\/+$/, '');
+      if (tu && !/^https?:\/\/.+/i.test(tu)) {
+        return res.status(400).json({ error: '语音转写接口地址需以 http:// 或 https:// 开头' });
+      }
+      patch.transcribeApiUrl = tu || DEFAULT_SETTINGS.transcribeApiUrl;
+    }
+
+    if (typeof body.transcribeApiKey === 'string') {
+      patch.transcribeApiKey = body.transcribeApiKey.trim();
+    }
+
+    if (typeof body.transcribeModel === 'string') {
+      patch.transcribeModel = body.transcribeModel.trim() || DEFAULT_SETTINGS.transcribeModel;
+    }
+
     saveSettings(patch);
     pumpVideoQueue();
     generic.pumpQueue();
@@ -3038,8 +3584,11 @@ app.post('/api/thumbnail/save', requireAuth, async (req, res) => {
 });
 
 app.post('/api/media/process', requireAuth, async (req, res) => {
-  const { id, mode, preset = 'balanced', start = '', end = '', fastCopy = true } = req.body || {};
-  if (!['extract-audio', 'compress', 'trim'].includes(mode)) {
+  const {
+    id, mode, preset = 'balanced', start = '', end = '', fastCopy = true,
+    engine = 'auto', format = 'srt', language = '',
+  } = req.body || {};
+  if (!['extract-audio', 'compress', 'trim', 'transcribe'].includes(mode)) {
     return res.status(400).json({ error: '不支持的处理模式' });
   }
   const rec = history.find((h) => h.id === id);
@@ -3053,6 +3602,109 @@ app.post('/api/media/process', requireAuth, async (req, res) => {
 
   const srcDir = dirname(srcPath);
   const baseStem = basename(srcPath, extname(srcPath));
+
+  if (mode === 'transcribe') {
+    const outFmt = format === 'txt' ? 'text' : 'srt';
+    const outExt = outFmt === 'text' ? 'txt' : 'srt';
+    const outInfo = uniqueOutputFilePath(srcDir, baseStem, outExt);
+    const tmpAudio = join(tmpdir(), `dd-transcribe-${crypto.randomUUID().slice(0, 8)}.mp3`);
+    const s = getSettings();
+    const apiKey = String(s.transcribeApiKey || process.env.OPENAI_API_KEY || '').trim();
+    const useApi = engine === 'api' || (engine === 'auto' && Boolean(apiKey));
+    const hasLocalWhisper = await (async () => {
+      try {
+        await execFileAsync(IS_WIN ? 'where.exe' : 'which', ['whisper'], { env: spawnEnv, timeout: 4000, windowsHide: true });
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+
+    if (useApi && !apiKey) {
+      return res.status(400).json({ error: '请先在「设置 → 语音转写 API Key」填写 OpenAI / Whisper 兼容密钥' });
+    }
+    if (!useApi && !hasLocalWhisper) {
+      return res.status(400).json({ error: '未检测到本地 whisper 命令且未配置语音转写 API Key；请先在「设置」填写 API Key，或安装 openai-whisper' });
+    }
+
+    try {
+      await execFileAsync(FFMPEG_PATH, [
+        '-y', '-i', srcPath, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', tmpAudio,
+      ], { env: spawnEnv, windowsHide: true, timeout: 5 * 60 * 1000, maxBuffer: 8 * 1024 * 1024 });
+
+      if (!existsSync(tmpAudio) || statSync(tmpAudio).size <= 0) {
+        return res.status(500).json({ error: '音频提取失败，无法识别音轨' });
+      }
+
+      if (useApi) {
+        const apiUrl = s.transcribeApiUrl || DEFAULT_SETTINGS.transcribeApiUrl;
+        const model = s.transcribeModel || 'whisper-1';
+        const proxy = getProxyForUrl(apiUrl);
+        const curlBin = IS_WIN ? 'curl.exe' : 'curl';
+        const cArgs = [
+          '-fsSL', '--max-time', '300',
+          ...(proxy ? ['-x', proxy] : []),
+          '-H', `Authorization: Bearer ${apiKey}`,
+          '-F', `file=@${tmpAudio}`,
+          '-F', `model=${model}`,
+          '-F', `response_format=${outFmt}`,
+        ];
+        if (language && language !== 'auto') {
+          cArgs.push('-F', `language=${String(language).trim()}`);
+        }
+        cArgs.push(apiUrl);
+        const { stdout: txtOut } = await execFileAsync(curlBin, cArgs, {
+          env: spawnEnv, windowsHide: true, timeout: 310000, maxBuffer: 16 * 1024 * 1024,
+        });
+        const cleanOut = String(txtOut || '').trim();
+        if (!cleanOut) {
+          return res.status(502).json({ error: '转写接口返回内容为空' });
+        }
+        writeFileSync(outInfo.filePath, cleanOut + '\n', 'utf8');
+      } else {
+        const tmpOutDir = join(tmpdir(), `dd-whisper-${crypto.randomUUID().slice(0, 8)}`);
+        mkdirSync(tmpOutDir, { recursive: true });
+        try {
+          const wArgs = [
+            tmpAudio,
+            '--output_dir', tmpOutDir,
+            '--output_format', outExt,
+            '--model', 'base',
+          ];
+          if (language && language !== 'auto') {
+            wArgs.push('--language', String(language).trim());
+          }
+          await execFileAsync('whisper', wArgs, {
+            env: spawnEnv, windowsHide: true, timeout: 15 * 60 * 1000, maxBuffer: 16 * 1024 * 1024,
+          });
+          const expectedOut = join(tmpOutDir, `${basename(tmpAudio, '.mp3')}.${outExt}`);
+          if (!existsSync(expectedOut)) {
+            return res.status(500).json({ error: '本地 whisper 未输出字幕文件' });
+          }
+          copyFileSync(expectedOut, outInfo.filePath);
+        } finally {
+          try { rmSync(tmpOutDir, { recursive: true, force: true }); } catch {}
+        }
+      }
+
+      const content = readFileSync(outInfo.filePath, 'utf8');
+      const sz = statSync(outInfo.filePath).size;
+      return res.json({
+        success: true,
+        fileName: outInfo.fileName,
+        filePath: outInfo.filePath,
+        size: sz,
+        previewText: content.slice(0, 1200),
+      });
+    } catch (err) {
+      try { if (existsSync(outInfo.filePath)) unlinkSync(outInfo.filePath); } catch {}
+      const msg = redactSecrets(String(err?.stderr || err?.message || err).slice(-300));
+      pushDiagLog('error', `transcribe failed: ${msg}`);
+      return res.status(500).json({ error: '语音转写失败：' + msg });
+    } finally {
+      try { if (existsSync(tmpAudio)) unlinkSync(tmpAudio); } catch {}
+    }
+  }
   let outInfo;
   let args;
   let outType = 'video';
@@ -3590,6 +4242,11 @@ app.post('/api/diagnostics/export', requireAuth, (req, res) => {
         connections: s.connections,
         speedLimit: s.speedLimit,
         autoSubdir: s.autoSubdir,
+        filenameTemplate: s.filenameTemplate,
+        batchRetryTimes: s.batchRetryTimes,
+        batchMinIntervalMs: s.batchMinIntervalMs,
+        redownloadMissing: s.redownloadMissing,
+        hasTranscribeApiKey: Boolean(s.transcribeApiKey),
         clipboardWatch: s.clipboardWatch,
         theme: s.theme,
         glassOpacity: s.glassOpacity,
