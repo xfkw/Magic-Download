@@ -1,4 +1,4 @@
-# Magic Download 魔法下载器 (v1.53)
+# Magic Download 魔法下载器 (v1.54)
 
 **免费 · 多线程 · 全平台视频与直链下载工具**（支持 **Windows / macOS / Android**），集成 Apple 液态玻璃主题、四国语言界面、浏览器扩展接管，以及基于 `AES-256-GCM` 端到端加密的自托管云端 Cookie 同步能力。
 
@@ -38,7 +38,7 @@
 - **隐私构建隔离**：安卓端私有云地址与同步口令通过 `android/cloud-sync.local.properties`（已被 `.gitignore` 忽略）注入，源码仓库不包含任何个人凭证。
 
 ### 6. 全端应用内一键在线升级 & 工作台高级效率套件 (v1.50)
-### 7. 内置抖音 / TikTok 原生无水印直连引擎 (v1.53)
+### 7. 内置抖音 / TikTok 原生无水印直连引擎 (v1.54)
 - 借鉴 [Evil0ctal/Douyin_TikTok_Download_API](https://github.com/Evil0ctal/Douyin_TikTok_Download_API) v5 核心下载链路，零外部依赖内置到桌面端与安卓端：
   - **短链安全展开**：逐跳手动跟随重定向（最多 5 跳），每跳校验域名白名单并防循环。
   - **无水印干净流直取**：自动解析抖音 `_ROUTER_DATA` / `RENDER_DATA`（`playwm -> play` 归一化）与 TikTok `__UNIVERSAL_DATA_FOR_REHYDRATION__`，支持视频、图集、实况 Live Photo 与原声。
@@ -58,9 +58,9 @@
 
 | 平台 | 文件名 | 说明 |
 | --- | --- | --- |
-| **Windows (x64)** | `Magic-Download-Windows-v1.53-Setup.exe` | 一键自解压安装包，自动安装到 `%LOCALAPPDATA%\Magic Download`（无需管理员权限），升级自动迁移并保留本地配置与历史记录 |
-| **Android 真机（推荐）** | `Magic-Download-Android-v1.53-arm64.apk` | 适用绝大多数现代安卓手机（仅含 `arm64-v8a`，体积更小） |
-| **Android 模拟器 / 全架构** | `Magic-Download-Android-v1.53-universal.apk` | 包含全架构二进制，兼容雷电 / MuMu / BlueStacks 等 `x86_64` 模拟器及所有安卓真机 |
+| **Windows (x64)** | `Magic-Download-Windows-v1.54-Setup.exe` | 一键自解压安装包，自动安装到 `%LOCALAPPDATA%\Magic Download`（无需管理员权限），升级自动迁移并保留本地配置与历史记录 |
+| **Android 真机（推荐）** | `Magic-Download-Android-v1.54-arm64.apk` | 适用绝大多数现代安卓手机（仅含 `arm64-v8a`，体积更小） |
+| **Android 模拟器 / 全架构** | `Magic-Download-Android-v1.54-universal.apk` | 包含全架构二进制，兼容雷电 / MuMu / BlueStacks 等 `x86_64` 模拟器及所有安卓真机 |
 | **macOS** | 见 [MACOS-BUILD.md](MACOS-BUILD.md) | 支持通过 GitHub Actions 云端自动构建 Apple Silicon (`arm64`) 与 Intel (`x64`) `.dmg` / `.zip` |
 
 > **Windows 卸载方式**：系统「设置 → 应用 → Magic Download → 卸载」，或运行安装目录下的 `Uninstall-Magic-Download.bat`。

@@ -15,6 +15,7 @@ import com.xfangmin.magicdownload.MagicDownloadApp
 import com.xfangmin.magicdownload.data.AppLanguage
 import com.xfangmin.magicdownload.data.AppSettings
 import com.xfangmin.magicdownload.data.AppTheme
+import com.xfangmin.magicdownload.data.BatchEntry
 import com.xfangmin.magicdownload.data.CookieFormatter
 import com.xfangmin.magicdownload.data.DownloadTask
 import com.xfangmin.magicdownload.data.FormatOption
@@ -43,6 +44,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -113,6 +116,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
     val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
+    private val _showBatchDialog = MutableStateFlow(false)
+    val showBatchDialog: StateFlow<Boolean> = _showBatchDialog.asStateFlow()
+
+    private val _batchInitialUrl = MutableStateFlow("")
+    val batchInitialUrl: StateFlow<String> = _batchInitialUrl.asStateFlow()
+
+    private val _batchInitialMode = MutableStateFlow(0)
+    val batchInitialMode: StateFlow<Int> = _batchInitialMode.asStateFlow()
+
+    private val _isBatchParsing = MutableStateFlow(false)
+    val isBatchParsing: StateFlow<Boolean> = _isBatchParsing.asStateFlow()
+
+    private val _batchTitle = MutableStateFlow("")
+    val batchTitle: StateFlow<String> = _batchTitle.asStateFlow()
+
+    private val _batchEntries = MutableStateFlow<List<BatchEntry>>(emptyList())
+    val batchEntries: StateFlow<List<BatchEntry>> = _batchEntries.asStateFlow()
+
+    private val _batchError = MutableStateFlow<String?>(null)
+    val batchError: StateFlow<String?> = _batchError.asStateFlow()
+
+    private val batchSemaphore = Semaphore(2)
 
     private val runningJobs = ConcurrentHashMap<String, Job>()
 
@@ -365,11 +391,114 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         parseCurrentUrl()
     }
 
+    fun openBatchDialog(initialUrl: String = "", initialMode: Int = 0) {
+        _batchInitialUrl.value = initialUrl
+        _batchInitialMode.value = initialMode
+        _batchError.value = null
+        _showBatchDialog.value = true
+    }
+
+    fun dismissBatchDialog() {
+        _showBatchDialog.value = false
+    }
+
+    private fun isBatchOrProfileUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("douyin.com/user/") ||
+            lower.contains("iesdouyin.com/share/user/") ||
+            lower.contains("space.bilibili.com/") ||
+            lower.contains("youtube.com/playlist") ||
+            lower.contains("youtube.com/@") ||
+            lower.contains("/channel/")
+    }
+
+    fun parseBatchPlaylist(url: String, limit: Int = 50) {
+        val clean = SpeedSmoother.extractFirstHttpUrl(url)
+        if (clean == null) {
+            _batchError.value = curStrings().toastInvalidUrl
+            return
+        }
+        if (_isBatchParsing.value) return
+        _isBatchParsing.value = true
+        _batchError.value = null
+        _batchEntries.value = emptyList()
+        viewModelScope.launch {
+            try {
+                val (author, list) = repo.parseBatchPlaylist(clean, _settings.value, limit)
+                _batchTitle.value = author
+                _batchEntries.value = list
+                if (list.isEmpty()) {
+                    _batchError.value = "未解析到可用视频，请确认链接为公开主页或播放列表后重试"
+                }
+            } catch (t: Throwable) {
+                Log.e("MagicDownload", "parseBatchPlaylist failed: $clean", t)
+                _batchError.value = formatActionableError(t.message.orEmpty(), isParse = true)
+            } finally {
+                _isBatchParsing.value = false
+            }
+        }
+    }
+
+    fun enqueueBatchUrls(
+        items: List<Pair<String, String>>,
+        qualityLabel: String,
+        mediaType: MediaType,
+        subFolder: String,
+    ) {
+        if (items.isEmpty()) return
+        val fmtExpr = when {
+            mediaType == MediaType.AUDIO -> "bestaudio/best"
+            qualityLabel == "720p" -> "bestvideo[height<=720]+bestaudio/best[height<=720]/best"
+            else -> "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"
+        }
+        val newTasks = items.map { (url, title) ->
+            DownloadTask(
+                id = UUID.randomUUID().toString().take(8),
+                url = url,
+                title = title.ifBlank { "视频" },
+                thumbnail = "",
+                quality = qualityLabel,
+                formatId = fmtExpr,
+                needsMerge = mediaType == MediaType.VIDEO,
+                mediaType = mediaType,
+                subtitleMode = SubtitleMode.NONE,
+                embedSubs = false,
+                embedMeta = false,
+                clipStart = "",
+                clipEnd = "",
+                subFolder = subFolder.trim(),
+                status = TaskStatus.QUEUED,
+            )
+        }
+        _tasks.update { newTasks.reversed() + it }
+        _showBatchDialog.value = false
+        _urlInput.value = ""
+        _toastMessage.value = "已加入批量队列（${newTasks.size} 个任务）"
+
+        newTasks.forEach { task ->
+            val job = viewModelScope.launch {
+                batchSemaphore.withPermit {
+                    runTask(task)
+                }
+            }
+            runningJobs[task.id] = job
+        }
+    }
+
     fun parseCurrentUrl() {
         val raw = _urlInput.value.trim()
+        val allUrls = SpeedSmoother.extractAllHttpUrls(raw)
+        if (allUrls.size > 1) {
+            openBatchDialog(initialUrl = raw, initialMode = 1)
+            return
+        }
         val url = SpeedSmoother.extractFirstHttpUrl(raw)
         if (url == null) {
             _toastMessage.value = curStrings().toastInvalidUrl
+            return
+        }
+        if (isBatchOrProfileUrl(url)) {
+            openBatchDialog(initialUrl = url, initialMode = 0)
             return
         }
         if (_isParsing.value) return

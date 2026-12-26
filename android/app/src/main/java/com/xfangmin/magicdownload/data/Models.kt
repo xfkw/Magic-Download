@@ -86,6 +86,15 @@ data class ParsedMediaInfo(
     val audioFormats: List<FormatOption>,
 )
 
+data class BatchEntry(
+    val id: String,
+    val title: String,
+    val url: String,
+    val author: String = "",
+    val durationSec: Long = 0L,
+    val thumbnail: String = "",
+)
+
 data class DownloadTask(
     val id: String,
     val url: String,

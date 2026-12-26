@@ -147,6 +147,146 @@ object DouyinTikTokDirectEngine {
         }.getOrNull()
     }
 
+    fun extractDouyinSecUid(rawUrl: String): String? {
+        val url = extractFirstUrl(rawUrl) ?: return null
+        return runCatching {
+            val u = URL(url)
+            if (!isAllowedDomain(u.host, DOUYIN_DOMAINS)) return@runCatching null
+            val path = u.path.orEmpty()
+            val match = Regex("""/(?:share/)?user/(MS4wLjABAAAA[A-Za-z0-9_-]+)""").find(path)
+            if (match != null) return@runCatching match.groupValues[1]
+            val q = u.query.orEmpty()
+            Regex("""(?:^|&)(?:sec_uid|sec_user_id)=(MS4wLjABAAAA[A-Za-z0-9_-]+)(?:&|$)""").find(q)?.groupValues?.get(1)
+        }.getOrNull()
+    }
+
+    fun expandDouyinProfileUrl(
+        rawUrl: String,
+        proxyUrl: String = "",
+        maxHops: Int = MAX_REDIRECTS,
+    ): Pair<String, String>? {
+        var current = extractFirstUrl(rawUrl) ?: return null
+        val proxy = buildProxy(proxyUrl)
+        val visited = mutableSetOf<String>()
+        for (hop in 0..maxHops) {
+            val u = runCatching { URL(current) }.getOrNull() ?: return null
+            if (u.protocol != "http" && u.protocol != "https") return null
+            if (!isAllowedDomain(u.host, DOUYIN_DOMAINS)) return null
+            val secUid = extractDouyinSecUid(current)
+            if (secUid != null) return current to secUid
+            if (extractDouyinItemId(current) != null) return null
+            if (!visited.add(current)) return null
+            if (hop == maxHops) break
+            val conn = openConnection(
+                current,
+                mapOf(
+                    "User-Agent" to MOBILE_SAFARI_UA,
+                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                ),
+                proxy,
+            )
+            try {
+                val code = conn.responseCode
+                val loc = conn.getHeaderField("Location")
+                if (code in 300..399 && !loc.isNullOrBlank()) {
+                    current = URL(u, loc).toString()
+                    continue
+                }
+                break
+            } finally {
+                conn.disconnect()
+            }
+        }
+        val finalSec = extractDouyinSecUid(current) ?: return null
+        return current to finalSec
+    }
+
+    fun primeFromRawAweme(aweme: JSONObject): Boolean {
+        return runCatching {
+            val id = aweme.optString("aweme_id").trim()
+            if (id.isEmpty()) return@runCatching false
+            val desc = aweme.optString("desc").trim()
+            val title = if (desc.isNotEmpty()) desc.take(120) else "douyin_$id"
+            val authorObj = aweme.optJSONObject("author")
+            val uploader = authorObj?.optString("nickname").orEmpty().ifBlank {
+                authorObj?.optString("unique_id").orEmpty()
+            }
+            val video = aweme.optJSONObject("video") ?: return@runCatching false
+            val durationRaw = video.optLong("duration", 0L)
+            val durationSec = if (durationRaw > 1000L) durationRaw / 1000L else durationRaw
+            val thumbnail = urlList(video.optJSONObject("cover"), false).firstOrNull()
+                ?: urlList(video.optJSONObject("origin_cover"), false).firstOrNull()
+                .orEmpty()
+
+            val rawCandidates = mutableListOf<StreamCandidate>()
+            val bitRates = video.optJSONArray("bit_rate")
+            if (bitRates != null) {
+                for (i in 0 until bitRates.length()) {
+                    val gear = bitRates.optJSONObject(i) ?: continue
+                    val addr = gear.optJSONObject("play_addr") ?: continue
+                    val mirrors = urlList(addr, true)
+                    if (mirrors.isEmpty()) continue
+                    val w = addr.optInt("width", video.optInt("width", 0))
+                    val h = addr.optInt("height", video.optInt("height", 0))
+                    rawCandidates += StreamCandidate(
+                        formatId = "",
+                        quality = qualityLabel(h, w),
+                        width = w,
+                        height = h,
+                        bitrate = gear.optLong("bit_rate", 0L),
+                        sizeBytes = addr.optLong("data_size", 0L),
+                        mirrors = mirrors,
+                    )
+                }
+            }
+            val playAddr = video.optJSONObject("play_addr")
+            val playMirrors = urlList(playAddr, true)
+            if (playMirrors.isNotEmpty()) {
+                val w = playAddr?.optInt("width", video.optInt("width", 0)) ?: video.optInt("width", 0)
+                val h = playAddr?.optInt("height", video.optInt("height", 0)) ?: video.optInt("height", 0)
+                rawCandidates += StreamCandidate(
+                    formatId = "",
+                    quality = qualityLabel(h, w),
+                    width = w,
+                    height = h,
+                    bitrate = 0L,
+                    sizeBytes = playAddr?.optLong("data_size", 0L) ?: 0L,
+                    mirrors = playMirrors,
+                )
+            }
+            if (rawCandidates.isEmpty()) return@runCatching false
+
+            val sorted = rawCandidates.sortedWith(
+                compareByDescending<StreamCandidate> { it.width * it.height }
+                    .thenByDescending { it.bitrate }
+            )
+            val merged = linkedMapOf<String, StreamCandidate>()
+            for (c in sorted) {
+                val existing = merged[c.quality]
+                if (existing == null) {
+                    merged[c.quality] = c
+                } else {
+                    merged[c.quality] = existing.copy(
+                        mirrors = (existing.mirrors + c.mirrors).distinct(),
+                        sizeBytes = if (existing.sizeBytes > 0L) existing.sizeBytes else c.sizeBytes,
+                    )
+                }
+            }
+            val finalStreams = merged.values.mapIndexed { idx, s -> s.copy(formatId = "dtk-native:$idx") }
+            val plan = ParsedDouyinPlan(
+                id = id,
+                title = title,
+                uploader = uploader,
+                thumbnail = thumbnail,
+                durationSec = durationSec,
+                streams = finalStreams,
+            )
+            planCache["douyin:$id"] = plan
+            planCache["https://www.douyin.com/video/$id"] = plan
+            true
+        }.getOrDefault(false)
+    }
+
     fun normalizeNoWatermarkUrl(rawUrl: String): String {
         val s = rawUrl.trim()
         if (s.isEmpty()) return s

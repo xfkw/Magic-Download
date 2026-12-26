@@ -115,6 +115,13 @@ fun MainScreen(vm: MainViewModel) {
     val isSyncingCloud by vm.isSyncingCloud.collectAsState()
     val cloudSyncStatus by vm.cloudSyncStatus.collectAsState()
     val appUpdateState by vm.appUpdateState.collectAsState()
+    val showBatchDialog by vm.showBatchDialog.collectAsState()
+    val batchInitialUrl by vm.batchInitialUrl.collectAsState()
+    val batchInitialMode by vm.batchInitialMode.collectAsState()
+    val isBatchParsing by vm.isBatchParsing.collectAsState()
+    val batchTitle by vm.batchTitle.collectAsState()
+    val batchEntries by vm.batchEntries.collectAsState()
+    val batchError by vm.batchError.collectAsState()
     val hasAppUpdate = appUpdateState is AppUpdateUiState.Available || appUpdateState is AppUpdateUiState.ReadyToInstall
 
     val strings = remember(settings.language) { Strings.of(settings.language) }
@@ -190,6 +197,7 @@ fun MainScreen(vm: MainViewModel) {
                         strings = strings,
                         onUrlChange = vm::setUrlInput,
                         onParseClick = vm::parseCurrentUrl,
+                        onBatchClick = { vm.openBatchDialog(urlInput.trim(), if (SpeedSmoother.extractAllHttpUrls(urlInput).size > 1) 1 else 0) },
                         onDismissError = vm::clearParseError,
                         onOpenSettings = { vm.setTab(MainTab.SETTINGS) },
                         onOpenYoutubeLogin = { loginDialogSite = CookieSite.YOUTUBE },
@@ -219,6 +227,20 @@ fun MainScreen(vm: MainViewModel) {
                 }
             }
         }
+    }
+
+    if (showBatchDialog) {
+        BatchDownloadDialog(
+            initialUrl = batchInitialUrl,
+            initialMode = batchInitialMode,
+            isParsing = isBatchParsing,
+            batchTitle = batchTitle,
+            entries = batchEntries,
+            errorMessage = batchError,
+            onDismiss = vm::dismissBatchDialog,
+            onParseProfile = vm::parseBatchPlaylist,
+            onEnqueueBatch = vm::enqueueBatchUrls,
+        )
     }
 
     parsedInfo?.let { info ->
@@ -339,6 +361,7 @@ private fun TasksTabContent(
     strings: UiStrings,
     onUrlChange: (String) -> Unit,
     onParseClick: () -> Unit,
+    onBatchClick: () -> Unit,
     onDismissError: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenYoutubeLogin: () -> Unit,
@@ -393,6 +416,9 @@ private fun TasksTabContent(
                         Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(strings.paste, fontSize = 13.sp)
+                    }
+                    OutlinedButton(onClick = onBatchClick) {
+                        Text("批量", fontSize = 13.sp)
                     }
                     Button(
                         onClick = onParseClick,

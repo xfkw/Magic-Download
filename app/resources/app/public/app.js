@@ -194,6 +194,10 @@
       if (m && !m.classList.contains('hidden')) { m.classList.add('hidden'); return; }
     }
   }
+  let modalMouseDownTarget = null;
+  document.addEventListener('mousedown', (e) => {
+    modalMouseDownTarget = e.target;
+  });
   document.addEventListener('click', (e) => {
     const closeBtn = e.target.closest('[data-close-modal]');
     if (closeBtn) {
@@ -201,7 +205,7 @@
       if (m) m.classList.add('hidden');
       return;
     }
-    if (e.target.classList && e.target.classList.contains('modal')) {
+    if (e.target === modalMouseDownTarget && e.target.classList && e.target.classList.contains('modal')) {
       if (e.target === confirmModal) closeConfirm(false);
       else e.target.classList.add('hidden');
     }
@@ -209,7 +213,17 @@
   document.addEventListener('keydown', (e) => {
     const activeDd = fluentDropdowns.find((dd) => dd.isOpen());
     if (activeDd && activeDd.handleKeyDown(e)) return;
+    const tgt = e.target;
+    const isEditable = tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable);
+    if (e.key === 'Backspace' && !isEditable) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Escape') {
+      if (isEditable) {
+        tgt.blur();
+        return;
+      }
       closeTopModal();
     }
   });
@@ -1994,6 +2008,8 @@
   const batchBtn = $('#batchBtn');
   const batchModal = $('#batchModal');
   const batchUrl = $('#batchUrl');
+  const batchPasteBtn = $('#batchPasteBtn');
+  const batchClearBtn = $('#batchClearBtn');
   const batchList = $('#batchList');
   const batchFilter = $('#batchFilter');
   const batchQuality = $('#batchQuality');
@@ -2060,11 +2076,15 @@
   const batchSkipDoneCheck = $('#batchSkipDoneCheck');
   const batchSummaryBar = $('#batchSummaryBar');
   const multiLinkTextarea = $('#multiLinkTextarea');
+  const multiLinkPasteBtn = $('#multiLinkPasteBtn');
+  const multiLinkClearBtn = $('#multiLinkClearBtn');
   const multiLinkCount = $('#multiLinkCount');
   const multiLinkQuality = $('#multiLinkQuality');
   const multiLinkSubFolder = $('#multiLinkSubFolder');
   const multiLinkSkipDoneCheck = $('#multiLinkSkipDoneCheck');
   const liveUrlInput = $('#liveUrlInput');
+  const livePasteBtn = $('#livePasteBtn');
+  const liveClearBtn = $('#liveClearBtn');
   const liveTitleInput = $('#liveTitleInput');
   const liveSubFolderInput = $('#liveSubFolderInput');
   const liveSegmentSelect = $('#liveSegmentSelect');
@@ -2128,6 +2148,74 @@
     });
   }
   if (liveUrlInput) liveUrlInput.addEventListener('input', updateBatchStartButton);
+
+  async function readClipboardText() {
+    try {
+      if (window.ddAPI && typeof window.ddAPI.readClipboard === 'function') {
+        const v = String(await window.ddAPI.readClipboard() || '');
+        if (v.trim()) return v.trim();
+      }
+    } catch {}
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        return String(await navigator.clipboard.readText() || '').trim();
+      }
+    } catch {}
+    return '';
+  }
+
+  if (batchPasteBtn) {
+    batchPasteBtn.onclick = async () => {
+      const txt = await readClipboardText();
+      if (!txt) { setBatchMsg(t('toastClipEmpty'), false); return; }
+      batchUrl.value = txt;
+      batchUrl.focus();
+      setBatchMsg(t('batchReadyToParse'), true);
+      if (batchItems.length === 0) renderBatchList();
+    };
+  }
+  if (batchClearBtn) {
+    batchClearBtn.onclick = () => {
+      batchUrl.value = '';
+      lastBatchUrl = '';
+      batchUrl.focus();
+      setBatchMsg('', true);
+      if (batchItems.length === 0) renderBatchList();
+    };
+  }
+  if (multiLinkPasteBtn && multiLinkTextarea) {
+    multiLinkPasteBtn.onclick = async () => {
+      const txt = await readClipboardText();
+      if (!txt) { setBatchMsg(t('toastClipEmpty'), false); return; }
+      const cur = multiLinkTextarea.value.trim();
+      multiLinkTextarea.value = cur ? `${cur}\n${txt}` : txt;
+      multiLinkTextarea.dispatchEvent(new Event('input'));
+      multiLinkTextarea.focus();
+    };
+  }
+  if (multiLinkClearBtn && multiLinkTextarea) {
+    multiLinkClearBtn.onclick = () => {
+      multiLinkTextarea.value = '';
+      multiLinkTextarea.dispatchEvent(new Event('input'));
+      multiLinkTextarea.focus();
+    };
+  }
+  if (livePasteBtn && liveUrlInput) {
+    livePasteBtn.onclick = async () => {
+      const txt = await readClipboardText();
+      if (!txt) { setBatchMsg(t('toastClipEmpty'), false); return; }
+      liveUrlInput.value = txt;
+      liveUrlInput.dispatchEvent(new Event('input'));
+      liveUrlInput.focus();
+    };
+  }
+  if (liveClearBtn && liveUrlInput) {
+    liveClearBtn.onclick = () => {
+      liveUrlInput.value = '';
+      liveUrlInput.dispatchEvent(new Event('input'));
+      liveUrlInput.focus();
+    };
+  }
 
   function fmtDur(sec) {
     sec = Math.round(sec || 0);
@@ -2702,7 +2790,7 @@
   // ================= 关于软件（About）弹窗 =================
   const APP_META = window.ddAppMeta || {
     appName: 'Magic Download',
-    version: 'v1.53',
+    version: 'v1.54',
     platform: 'Windows',
     languagesDisplay: '简体中文 / English / 日本語 / 한국어',
     updateChannel: 'GitHub Releases',

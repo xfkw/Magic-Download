@@ -326,4 +326,29 @@ class CoreLogicTest {
         assertEquals("v1.52.0", AppUpdater.parsePackageJsonVersion("""{"version":"1.52.0"}"""))
         assertNull(AppUpdater.parseAtomLatestTag("<feed/>"))
     }
+
+    @Test
+    fun `speed smoother extracts all deduplicated http urls from mixed text`() {
+        val mixed = """
+            视频1 https://v.douyin.com/abc123/ 很好看
+            视频2：https://www.youtube.com/watch?v=dQw4w9WgXcQ，重复 https://v.douyin.com/abc123/
+        """.trimIndent()
+        val urls = SpeedSmoother.extractAllHttpUrls(mixed)
+        assertEquals(2, urls.size)
+        assertEquals("https://v.douyin.com/abc123/", urls[0])
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", urls[1])
+    }
+
+    @Test
+    fun `douyin direct engine extracts sec_uid and primes raw aweme cache`() {
+        val sec = "MS4wLjABAAAAcZYTN1Lh6-Vuh7NAI8or05X5B_rV5PkmUqVVZjQqtWs"
+        assertEquals(sec, DouyinTikTokDirectEngine.extractDouyinSecUid("https://www.iesdouyin.com/share/user/$sec?from_ssr=1"))
+        assertEquals(sec, DouyinTikTokDirectEngine.extractDouyinSecUid("https://www.douyin.com/user/$sec"))
+        assertNull(DouyinTikTokDirectEngine.extractDouyinSecUid("https://www.douyin.com/video/7388123456789012345"))
+
+        val aweme = org.json.JSONObject(
+            """{"aweme_id":"7720000000000000001","desc":"缓存预热测试","author":{"nickname":"测试"},"video":{"width":1080,"height":1920,"duration":10000,"play_addr":{"width":1080,"height":1920,"url_list":["https://v3-web.douyinvod.com/test.mp4"]}}}"""
+        )
+        assertTrue(DouyinTikTokDirectEngine.primeFromRawAweme(aweme))
+    }
 }

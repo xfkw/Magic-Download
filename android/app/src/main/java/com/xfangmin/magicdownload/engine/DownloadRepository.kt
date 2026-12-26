@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.xfangmin.magicdownload.data.AppSettings
+import com.xfangmin.magicdownload.data.BatchEntry
 import com.xfangmin.magicdownload.data.DownloadTask
 import com.xfangmin.magicdownload.data.FormatOption
 import com.xfangmin.magicdownload.data.MediaType
@@ -41,6 +42,66 @@ class DownloadRepository(
         val sysPort = System.getProperty("http.proxyPort")?.trim()?.toIntOrNull() ?: -1
         if (sysHost.isNotEmpty() && sysPort > 0) return "http://$sysHost:$sysPort"
         return ""
+    }
+
+    suspend fun parseBatchPlaylist(
+        url: String,
+        settings: AppSettings,
+        limit: Int = 50,
+    ): Pair<String, List<BatchEntry>> = withContext(Dispatchers.IO) {
+        val safeLimit = limit.coerceIn(1, 200)
+        val effectiveProxy = resolveEffectiveProxy(settings)
+
+        if (DouyinTikTokDirectEngine.isDouyinUrl(url)) {
+            val profile = DouyinTikTokDirectEngine.expandDouyinProfileUrl(url, effectiveProxy)
+            if (profile != null) {
+                return@withContext DouyinProfileWebExtractor.extract(context, profile.second, safeLimit)
+            }
+        }
+
+        val req = YoutubeDLRequest(url).apply {
+            addOption("--flat-playlist")
+            addOption("--dump-json")
+            addOption("--ignore-errors")
+            addOption("--no-warnings")
+            addOption("--socket-timeout", "15")
+            addOption("--force-ipv4")
+            addOption("--playlist-end", safeLimit.toString())
+            if (effectiveProxy.isNotEmpty()) {
+                addOption("--proxy", effectiveProxy)
+            }
+            store.getCookiesFileOrNull()?.let { ck ->
+                addOption("--cookies", ck.absolutePath)
+            }
+        }
+        val resp = YoutubeDL.getInstance().execute(req)
+        val entries = mutableListOf<BatchEntry>()
+        var author = ""
+        for (line in resp.out.lineSequence()) {
+            val t = line.trim()
+            if (!t.startsWith("{")) continue
+            runCatching {
+                val j = org.json.JSONObject(t)
+                val id = j.optString("id").trim()
+                var link = j.optString("webpage_url").ifBlank { j.optString("url") }.trim()
+                if (link.isNotEmpty() && !link.startsWith("http", ignoreCase = true) && id.isNotEmpty()) {
+                    link = "https://www.youtube.com/watch?v=$id"
+                }
+                if (link.isEmpty()) return@runCatching
+                val title = j.optString("title").ifBlank { j.optString("fulltitle") }.ifBlank { id.ifBlank { link } }
+                val up = j.optString("uploader").ifBlank { j.optString("channel") }.ifBlank { j.optString("playlist_uploader") }
+                if (author.isEmpty() && up.isNotEmpty()) author = up
+                entries += BatchEntry(
+                    id = id.ifBlank { link.hashCode().toString() },
+                    title = title,
+                    url = link,
+                    author = up,
+                    durationSec = j.optLong("duration", 0L),
+                    thumbnail = j.optString("thumbnail"),
+                )
+            }
+        }
+        author to entries
     }
 
     suspend fun parseVideoInfo(url: String, settings: AppSettings): ParsedMediaInfo = withContext(Dispatchers.IO) {

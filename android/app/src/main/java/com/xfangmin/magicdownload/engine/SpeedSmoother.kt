@@ -123,5 +123,19 @@ class SpeedSmoother(
             }
             return raw
         }
+
+        fun extractAllHttpUrls(raw: String?): List<String> {
+            val s = raw.orEmpty()
+            if (s.isBlank()) return emptyList()
+            val matches = Regex("""https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+""", RegexOption.IGNORE_CASE).findAll(s)
+            val seen = linkedSetOf<String>()
+            for (m in matches) {
+                val clean = m.value.trimEnd(')', ']', '.', ',', ';', '!', '?', '，', '。', '！', '？', '、', '》', '」', '』', '】', '"', '\'')
+                if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+                    seen.add(clean)
+                }
+            }
+            return seen.toList()
+        }
     }
 }

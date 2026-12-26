@@ -13,7 +13,7 @@
     <div class="brand">
       <img class="logo-img" src="./icon.png" alt="Magic Download" />
       <div class="brand-text">
-        <span class="brand-name"><span data-i18n="brandName">Magic Download 魔法下载器</span> <span id="brandVerBadge" class="ver-badge">v1.53</span></span>
+        <span class="brand-name"><span data-i18n="brandName">Magic Download 魔法下载器</span> <span id="brandVerBadge" class="ver-badge">v1.54</span></span>
         <span class="brand-sub" data-i18n="brandSub">免费 · 多线程 · 视频下载工具</span>
       </div>
     </div>
@@ -585,6 +585,8 @@
       <div id="batchPanelPlaylist">
         <div class="batch-toolbar">
           <input id="batchUrl" type="text" data-i18n-placeholder="batchUrlPlaceholder" placeholder="粘贴 UP主 / 频道 / 播放列表链接…" />
+          <button id="batchPasteBtn" type="button" class="btn btn-sm" data-i18n="pasteBtn">粘贴</button>
+          <button id="batchClearBtn" type="button" class="btn btn-sm" data-i18n="clearBtn">清空</button>
           <select id="batchLimit" data-i18n-title="batchLimitTitle" title="最多解析多少个视频">
             <option value="30" data-i18n="batchLimit30">最多 30 个</option>
             <option value="50" selected data-i18n="batchLimit50">最多 50 个</option>
@@ -632,6 +634,10 @@
       </div>
 
       <div id="batchPanelMultilink" class="hidden">
+        <div class="batch-toolbar" style="margin-bottom:8px;justify-content:flex-end">
+          <button id="multiLinkPasteBtn" type="button" class="btn btn-sm" data-i18n="pasteBtn">粘贴</button>
+          <button id="multiLinkClearBtn" type="button" class="btn btn-sm" data-i18n="clearBtn">清空</button>
+        </div>
         <textarea id="multiLinkTextarea" class="multi-link-area" rows="7" data-i18n-placeholder="multiLinkPlaceholder" placeholder="每行粘贴一个视频或直链 URL（支持混合分享文案，自动提取并去重）…"></textarea>
         <div class="batch-dedup-row" style="margin-top:8px">
           <span id="multiLinkCount" class="hint">0</span>
@@ -655,7 +661,11 @@
       <div id="batchPanelLive" class="hidden">
         <div class="set-cat-item" style="margin-bottom:10px">
           <label for="liveUrlInput" data-i18n="liveUrlLabel">直播间 / .m3u8 / .flv 链接</label>
-          <input id="liveUrlInput" type="text" class="clip-time-input" placeholder="https://live.bilibili.com/... 或 https://live.douyin.com/... 或 .m3u8" />
+          <div class="batch-toolbar" style="margin-bottom:0">
+            <input id="liveUrlInput" type="text" class="clip-time-input" placeholder="https://live.bilibili.com/... 或 https://live.douyin.com/... 或 .m3u8" />
+            <button id="livePasteBtn" type="button" class="btn btn-sm" data-i18n="pasteBtn">粘贴</button>
+            <button id="liveClearBtn" type="button" class="btn btn-sm" data-i18n="clearBtn">清空</button>
+          </div>
         </div>
         <div class="set-cat-grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
           <div class="set-cat-item">
