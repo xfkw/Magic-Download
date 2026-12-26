@@ -12,6 +12,7 @@ import {
   isTikTokUrl,
   isDouyinOrTikTokUrl,
   extractDouyinItemId,
+  extractDouyinSecUid,
   extractTikTokItemId,
   normalizeNoWatermarkUrl,
   detectDouyinRiskControl,
@@ -36,6 +37,15 @@ assert.strictEqual(isDouyinOrTikTokUrl('https://www.youtube.com/watch?v=abc'), f
 assert.strictEqual(extractDouyinItemId('https://www.douyin.com/video/7388123456789012345'), '7388123456789012345');
 assert.strictEqual(extractDouyinItemId('https://www.iesdouyin.com/share/note/7388123456789012346/?region=CN'), '7388123456789012346');
 assert.strictEqual(extractDouyinItemId('https://www.douyin.com/discover?modal_id=7388123456789012347'), '7388123456789012347');
+assert.strictEqual(
+  extractDouyinSecUid('https://www.iesdouyin.com/share/user/MS4wLjABAAAAcZYTN1Lh6-Vuh7NAI8or05X5B_rV5PkmUqVVZjQqtWs?from_ssr=1'),
+  'MS4wLjABAAAAcZYTN1Lh6-Vuh7NAI8or05X5B_rV5PkmUqVVZjQqtWs'
+);
+assert.strictEqual(
+  extractDouyinSecUid('https://www.douyin.com/user/MS4wLjABAAAAcZYTN1Lh6-Vuh7NAI8or05X5B_rV5PkmUqVVZjQqtWs'),
+  'MS4wLjABAAAAcZYTN1Lh6-Vuh7NAI8or05X5B_rV5PkmUqVVZjQqtWs'
+);
+assert.strictEqual(extractDouyinSecUid('https://www.douyin.com/video/7388123456789012345'), '');
 assert.strictEqual(extractTikTokItemId('https://www.tiktok.com/@user/video/7401234567890123456'), '7401234567890123456');
 assert.strictEqual(extractTikTokItemId('https://www.tiktok.com/@user/photo/7401234567890123457'), '7401234567890123457');
 

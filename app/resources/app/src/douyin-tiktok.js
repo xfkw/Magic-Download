@@ -164,6 +164,62 @@ export function extractDouyinItemId(rawUrl) {
   return '';
 }
 
+export function extractDouyinSecUid(rawUrl) {
+  const u = extractFirstUrl(rawUrl);
+  if (!u) return '';
+  try {
+    const parsed = new URL(u);
+    if (!hostMatchesDomains(parsed.hostname, DOUYIN_DOMAINS)) return '';
+    const p = parsed.pathname || '';
+    const m = p.match(/\/(?:share\/)?user\/(MS4wLjABAAAA[A-Za-z0-9_-]+)/);
+    if (m) return m[1];
+    const q1 = parsed.searchParams.get('sec_uid') || parsed.searchParams.get('sec_user_id') || '';
+    if (/^MS4wLjABAAAA[A-Za-z0-9_-]+$/.test(q1)) return q1;
+  } catch {}
+  return '';
+}
+
+export async function expandDouyinProfileUrl(rawUrl, {
+  maxHops = MAX_REDIRECTS,
+  proxyUrl = '',
+  timeoutMs = 10000,
+  signal,
+} = {}) {
+  let current = extractFirstUrl(rawUrl);
+  if (!current) return null;
+  const visited = new Set();
+  for (let hop = 0; hop <= maxHops; hop++) {
+    const u = new URL(current);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (!hostMatchesDomains(u.hostname, DOUYIN_DOMAINS)) return null;
+    const secUid = extractDouyinSecUid(current);
+    if (secUid) return { finalUrl: current, secUid };
+    if (extractDouyinItemId(current)) return null;
+    if (visited.has(current)) return null;
+    visited.add(current);
+    if (hop === maxHops) break;
+    const res = await httpRequestOnce(current, {
+      headers: {
+        'User-Agent': MOBILE_SAFARI_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+      proxyUrl,
+      timeoutMs,
+      signal,
+    });
+    const status = res.statusCode || 0;
+    const location = res.headers.location;
+    res.resume();
+    if (status >= 300 && status < 400 && location) {
+      current = new URL(location, current).href;
+      continue;
+    }
+    break;
+  }
+  const finalSec = extractDouyinSecUid(current);
+  return finalSec ? { finalUrl: current, secUid: finalSec } : null;
+}
+
 export function extractTikTokItemId(rawUrl) {
   const u = extractFirstUrl(rawUrl);
   if (!u) return '';
@@ -998,7 +1054,9 @@ export async function downloadFromMirrors({
               incoming.pause();
               ws.once('drain', () => incoming.resume());
             }
-            if (onProgress) onProgress({ downloaded: written, total: declaredTotal });
+            if (onProgress) {
+              try { onProgress({ downloaded: written, total: declaredTotal }); } catch {}
+            }
           });
           incoming.on('end', () => finish());
           incoming.on('close', () => finish());
@@ -1184,6 +1242,27 @@ export function createDouyinTikTokClient({ cookiesFile = '', getProxyForUrl = ()
 
   return {
     isSupportedUrl: isDouyinOrTikTokUrl,
+    isDouyinUrl,
+    async expandProfileUrl(rawUrl, signal) {
+      const clean = extractFirstUrl(rawUrl);
+      if (!clean || !isDouyinUrl(clean)) return null;
+      const proxyUrl = getProxyForUrl ? getProxyForUrl(clean) : '';
+      return expandDouyinProfileUrl(clean, { proxyUrl, signal });
+    },
+    primeFromRawAweme(aweme) {
+      try {
+        if (!aweme || !aweme.aweme_id) return false;
+        const plan = normalizeDouyinItem(aweme, String(aweme.aweme_id));
+        if (plan.videoStreams.length === 0 && plan.albumItems.length === 0 && plan.audioStreams.length === 0) {
+          return false;
+        }
+        plan.boundCookies = [];
+        storePlan(plan, `https://www.douyin.com/video/${plan.id}`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     clearCache() {
       planCache.clear();
     },

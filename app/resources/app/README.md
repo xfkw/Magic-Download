@@ -1,4 +1,4 @@
-# Magic Download v1.52
+# Magic Download v1.53
 
 > GitHub 项目主页：https://github.com/xfkw/Magic-Download
 
@@ -8,7 +8,7 @@
 
 **方式一：安装包（推荐）**
 
-双击 `Magic-Download-Windows-v1.52-Setup.exe`（或 `Magic-Download-安装包-v1.52.exe`）→ 点「是」确认 → 自动安装并启动。
+双击 `Magic-Download-Windows-v1.53-Setup.exe`（或 `Magic-Download-安装包-v1.53.exe`）→ 点「是」确认 → 自动安装并启动。
 
 - 程序位置：`%LOCALAPPDATA%\Magic Download`（无需管理员权限）
 - 配置与历史位置：`%APPDATA%\Magic Download`（升级覆盖安装自动迁移并保留配置，卸载时可选保留）

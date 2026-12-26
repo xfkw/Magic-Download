@@ -1844,6 +1844,7 @@ async function runTaskDownload(task) {
           quality: task.quality || '',
           date: new Date(task.createdAt || Date.now()),
         });
+        let lastDtkProgressEmit = 0;
         const dlRes = await douyinTikTok.downloadTask(task, {
           destDir: task.downloadsDir || DOWNLOADS_DIR,
           fileStem,
@@ -1853,21 +1854,30 @@ async function runTaskDownload(task) {
             broadcast(task, { type: 'status', status: 'downloading', stageLabel: label, percent: task.percent || 0 });
           },
           onProgress: ({ downloaded, total }) => {
-            task.downloaded = downloaded || 0;
-            task.total = total || task.total || 0;
-            if (total > 0) task.percent = Math.min(99.9, Math.round((downloaded / total) * 1000) / 10);
-            const speed = task._speedTracker ? task._speedTracker.record(downloaded) : 0;
-            const etaSec = (total > downloaded && speed > 0) ? Math.round((total - downloaded) / speed) : 0;
-            task.speed = speed;
-            task.eta = etaSec > 0 ? formatEtaSeconds(etaSec) : '';
-            broadcast(task, {
-              type: 'progress',
-              percent: task.percent || 0,
-              downloaded: task.downloaded,
-              total: task.total,
-              speed: task.speed,
-              eta: task.eta,
-            });
+            try {
+              const now = Date.now();
+              const isDone = total > 0 && downloaded >= total;
+              if (!isDone && now - lastDtkProgressEmit < 200) return;
+              lastDtkProgressEmit = now;
+              task.downloaded = downloaded || 0;
+              task.total = total || task.total || 0;
+              if (total > 0) task.percent = Math.min(99.9, Math.round((downloaded / total) * 1000) / 10);
+              const speed = task._speedTracker ? task._speedTracker.recordDiskBytes(downloaded, now) : 0;
+              const rem = Math.max(0, (total || 0) - (downloaded || 0));
+              const eta = task._speedTracker
+                ? task._speedTracker.computeEta(rem, now)
+                : ((rem > 0 && speed > 0) ? formatEtaSeconds(Math.round(rem / speed)) : '');
+              task.speed = speed;
+              task.eta = eta;
+              broadcast(task, {
+                type: 'progress',
+                percent: task.percent || 0,
+                downloaded: task.downloaded,
+                total: task.total,
+                speed: task.speed,
+                eta: task.eta,
+              });
+            } catch {}
           },
         });
         if (task.status === 'paused' || task.status === 'cancelled') {
@@ -2900,6 +2910,48 @@ app.get('/api/playlist', async (req, res) => {
         alreadyDownloadedCount,
         entries: list,
       });
+    }
+
+    if (douyinTikTok.isDouyinUrl(url)) {
+      const prof = await douyinTikTok.expandProfileUrl(url);
+      if (prof && prof.secUid) {
+        const helperUrl = String(process.env.DD_BROWSER_HELPER_URL || '').trim();
+        if (!helperUrl) {
+          return res.status(400).json({ error: '抖音主页批量解析需要通过桌面客户端运行' });
+        }
+        const resp = await fetch(`${helperUrl}/extract-douyin-profile`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Auth-Token': String(process.env.DD_AUTH_TOKEN || ''),
+          },
+          body: JSON.stringify({ secUid: prof.secUid, limit }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) {
+          return res.status(502).json({ error: data.error || `抖音主页抓取失败 (HTTP ${resp.status})` });
+        }
+        const rawItems = Array.isArray(data.rawItems) ? data.rawItems : [];
+        for (const raw of rawItems) {
+          douyinTikTok.primeFromRawAweme(raw);
+        }
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        if (entries.length === 0) {
+          return res.status(502).json({
+            error: '未获取到抖音主页作品列表（可能触发了滑块验证或该主页无公开作品）。请稍后重试或粘贴单条视频链接。',
+          });
+        }
+        const { list, alreadyDownloadedCount } = annotateEntries(entries);
+        return res.json({
+          source: 'douyin',
+          title: data.author ? `${data.author} · 抖音主页作品` : '抖音主页作品',
+          author: data.author || list.find((e) => e.author)?.author || '',
+          total: list.length,
+          count: list.length,
+          alreadyDownloadedCount,
+          entries: list,
+        });
+      }
     }
 
     const useCookies = existsSync(COOKIES_FILE);

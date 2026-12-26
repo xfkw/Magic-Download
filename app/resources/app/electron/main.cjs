@@ -19,6 +19,8 @@ const AUTH_TOKEN = crypto.randomBytes(24).toString('hex');
 let mainWindow = null;
 let tray = null;
 let serverProc = null;
+let browserHelperServer = null;
+let browserHelperUrl = '';
 let logStream = null;
 let quitting = false;
 let activePort = 3001;
@@ -262,6 +264,7 @@ function startServer(port, dataDir) {
     PORT: String(port),
     DD_DATA_DIR: dataDir,
     DD_AUTH_TOKEN: AUTH_TOKEN,
+    DD_BROWSER_HELPER_URL: browserHelperUrl,
     DD_ELECTRON_EXE: process.execPath,
     ELECTRON_RUN_AS_NODE: '1',
   };
@@ -311,6 +314,297 @@ function stopServer() {
     try { logStream.end(); } catch {}
     logStream = null;
   }
+}
+
+function stopBrowserHelperServer() {
+  if (browserHelperServer) {
+    try { browserHelperServer.close(); } catch {}
+    browserHelperServer = null;
+    browserHelperUrl = '';
+  }
+}
+
+async function extractDouyinProfileWithChromium(secUid, limit = 50) {
+  const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
+  const win = new BrowserWindow({
+    show: false,
+    width: 1280,
+    height: 900,
+    webPreferences: {
+      partition: 'persist:douyin-profile',
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  win.webContents.setAudioMuted(true);
+  win.webContents.setUserAgent(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  );
+
+  const collected = new Map();
+  let author = '';
+  let hasMore = true;
+  let apiHits = 0;
+  const pendingReqs = new Set();
+  const bodyPromises = new Set();
+  let dbgAttached = false;
+
+  const ingestPayload = (json) => {
+    if (!json || typeof json !== 'object') return;
+    apiHits++;
+    if (typeof json.has_more === 'number' || typeof json.has_more === 'boolean') {
+      hasMore = Boolean(json.has_more);
+    }
+    const list = Array.isArray(json.aweme_list) ? json.aweme_list : [];
+    for (const item of list) {
+      const id = String(item?.aweme_id || '');
+      if (!id || collected.has(id)) continue;
+      if (!author && item?.author?.nickname) author = String(item.author.nickname);
+      collected.set(id, item);
+      if (collected.size >= safeLimit) break;
+    }
+  };
+
+  const dbgLog = () => {};
+
+  try {
+    dbgLog('loading about:blank');
+    await win.loadURL('about:blank');
+    dbgLog('before debugger.attach');
+    win.webContents.debugger.attach('1.3');
+    dbgAttached = true;
+    await win.webContents.debugger.sendCommand('Page.enable');
+    await win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+      source: `
+        (function () {
+          if (window.__ddDyHooked) return;
+          window.__ddDyHooked = true;
+          window.__ddDyPosts = [];
+          const MATCH = '/aweme/v1/web/aweme/post/';
+          const pushText = (txt) => {
+            if (!txt || typeof txt !== 'string') return;
+            try { window.__ddDyPosts.push(txt); } catch (e) {}
+          };
+          const origFetch = window.fetch;
+          if (typeof origFetch === 'function') {
+            window.fetch = function (...args) {
+              const url = String((args[0] && args[0].url) || args[0] || '');
+              const p = origFetch.apply(this, args);
+              if (url.includes(MATCH)) {
+                p.then((res) => {
+                  try { res.clone().text().then(pushText).catch(() => {}); } catch (e) {}
+                }).catch(() => {});
+              }
+              return p;
+            };
+          }
+          const origOpen = XMLHttpRequest.prototype.open;
+          const origSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+            try { this.__ddDyUrl = String(url || ''); } catch (e) {}
+            return origOpen.call(this, method, url, ...rest);
+          };
+          XMLHttpRequest.prototype.send = function (...args) {
+            if (this.__ddDyUrl && this.__ddDyUrl.includes(MATCH)) {
+              this.addEventListener('load', function () {
+                try {
+                  if (typeof this.responseText === 'string' && this.responseText.length > 0) {
+                    pushText(this.responseText);
+                  }
+                } catch (e) {}
+              });
+            }
+            return origSend.apply(this, args);
+          };
+        })();
+      `,
+    });
+    dbgLog('hook installed, enabling Network');
+    await win.webContents.debugger.sendCommand('Network.enable', {
+      maxResourceBufferSize: 16 * 1024 * 1024,
+      maxTotalBufferSize: 64 * 1024 * 1024,
+    });
+    dbgLog('after Network.enable');
+
+    win.webContents.debugger.on('message', (_event, method, params) => {
+      if (method === 'Network.responseReceived') {
+        const u = String(params?.response?.url || '');
+        if (u.includes('/aweme/v1/web/aweme/post/')) {
+          dbgLog(`post resp status=${params?.response?.status} url=${u.slice(0, 120)}`);
+          pendingReqs.add(params.requestId);
+        }
+      } else if (method === 'Network.loadingFinished') {
+        const reqId = params?.requestId;
+        if (!pendingReqs.has(reqId)) return;
+        pendingReqs.delete(reqId);
+        const p = win.webContents.debugger
+          .sendCommand('Network.getResponseBody', { requestId: reqId })
+          .then((res) => {
+            if (!res || !res.body) return;
+            const txt = res.base64Encoded
+              ? Buffer.from(res.body, 'base64').toString('utf8')
+              : String(res.body);
+            try {
+              ingestPayload(JSON.parse(txt));
+              dbgLog(`cdp ingested total=${collected.size} hasMore=${hasMore}`);
+            } catch {}
+          })
+          .catch(() => {})
+          .finally(() => bodyPromises.delete(p));
+        bodyPromises.add(p);
+      }
+    });
+
+    const loadDone = new Promise((resolve) => {
+      const timer = setTimeout(resolve, 6000);
+      win.webContents.once('did-finish-load', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      win.webContents.once('did-fail-load', (_e, code, desc) => {
+        dbgLog(`did-fail-load code=${code} desc=${desc}`);
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+
+    dbgLog(`loading https://www.douyin.com/user/${secUid}`);
+    win.loadURL(`https://www.douyin.com/user/${secUid}`).catch((e) => dbgLog(`loadURL err=${e.message}`));
+    await loadDone;
+    const initTitle = await win.webContents.executeJavaScript('document.title + " | " + location.href').catch(() => '');
+    dbgLog(`loaded title=${initTitle}`);
+
+    const drainHookedPosts = async () => {
+      if (win.isDestroyed()) return;
+      const list = await win.webContents
+        .executeJavaScript('(function(){ try { return Array.isArray(window.__ddDyPosts) ? window.__ddDyPosts.splice(0) : []; } catch(e){ return []; } })()')
+        .catch(() => []);
+      if (Array.isArray(list) && list.length > 0) {
+        for (const txt of list) {
+          try {
+            ingestPayload(JSON.parse(txt));
+          } catch {}
+        }
+        dbgLog(`hook ingested ${list.length} chunks, total=${collected.size} hasMore=${hasMore}`);
+      }
+    };
+
+    const startMs = Date.now();
+    let idleScrolls = 0;
+    let prevCount = 0;
+    while (Date.now() - startMs < 25000) {
+      await new Promise((r) => setTimeout(r, 1400));
+      await drainHookedPosts();
+      if (bodyPromises.size > 0) {
+        await Promise.allSettled([...bodyPromises]);
+      }
+      if (collected.size >= safeLimit) break;
+      if (apiHits >= 1 && !hasMore && collected.size > 0) break;
+
+      if (collected.size === prevCount) {
+        idleScrolls++;
+      } else {
+        idleScrolls = 0;
+        prevCount = collected.size;
+      }
+      if (apiHits >= 1 && idleScrolls >= 4) break;
+      if (apiHits === 0 && idleScrolls >= 6) break;
+
+      if (!win.isDestroyed()) {
+        win.webContents.executeJavaScript('window.scrollBy(0, 1500);').catch(() => {});
+      }
+    }
+
+    await drainHookedPosts();
+    if (bodyPromises.size > 0) {
+      await Promise.allSettled([...bodyPromises]);
+    }
+
+    const rawItems = Array.from(collected.values()).slice(0, safeLimit);
+    const entries = rawItems.map((it) => {
+      const id = String(it.aweme_id || '');
+      const durMs = Number(it.video?.duration) || 0;
+      const durSec = durMs > 1000 ? Math.round(durMs / 1000) : durMs;
+      const cover =
+        it.video?.cover?.url_list?.[0] ||
+        it.video?.origin_cover?.url_list?.[0] ||
+        it.images?.[0]?.url_list?.[0] ||
+        '';
+      return {
+        id,
+        title: String(it.desc || '').trim() || `douyin_${id}`,
+        url: `https://www.douyin.com/video/${id}`,
+        duration: durSec,
+        cover,
+        author: it.author?.nickname || author || '',
+        views: Number(it.statistics?.digg_count || 0),
+      };
+    });
+
+    return {
+      ok: true,
+      author,
+      hasMore,
+      apiHits,
+      count: entries.length,
+      entries,
+      rawItems,
+    };
+  } finally {
+    if (dbgAttached && !win.isDestroyed()) {
+      try { win.webContents.debugger.detach(); } catch {}
+    }
+    if (!win.isDestroyed()) {
+      try { win.destroy(); } catch {}
+    }
+  }
+}
+
+function startBrowserHelperServer() {
+  return new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      if (req.headers['x-auth-token'] !== AUTH_TOKEN) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/extract-douyin-profile') {
+        let raw = '';
+        req.on('data', (chunk) => {
+          raw += chunk.toString('utf8');
+          if (raw.length > 64 * 1024) req.destroy();
+        });
+        req.on('end', async () => {
+          try {
+            const body = JSON.parse(raw || '{}');
+            const secUid = String(body.secUid || '').trim();
+            if (!/^[A-Za-z0-9_-]{12,160}$/.test(secUid)) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'Invalid secUid' }));
+              return;
+            }
+            const result = await extractDouyinProfileWithChromium(secUid, body.limit);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(result));
+          } catch (err) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+          }
+        });
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Not found' }));
+    });
+    srv.on('error', () => resolve(''));
+    srv.listen(0, '127.0.0.1', () => {
+      browserHelperServer = srv;
+      const addr = srv.address();
+      browserHelperUrl = addr && addr.port ? `http://127.0.0.1:${addr.port}` : '';
+      resolve(browserHelperUrl);
+    });
+  });
 }
 
 function waitForServer(port, attempts = 150, intervalMs = 200) {
@@ -720,6 +1014,7 @@ if (!gotLock) {
     currentGlassOpacity = readSavedGlassOpacity(dataDir);
     currentLanguage = readSavedLanguage(dataDir);
     activePort = await findAvailablePort(3001, 3050);
+    await startBrowserHelperServer();
     startServer(activePort, dataDir);
     const up = await waitForServer(activePort, 150, 200);
     if (!up) {
@@ -743,6 +1038,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     quitting = true;
     clearRetryTimer();
+    stopBrowserHelperServer();
     stopServer();
   });
 
