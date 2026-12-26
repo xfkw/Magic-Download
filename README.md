@@ -58,7 +58,7 @@
 
 | 平台 | 文件名 | 说明 |
 | --- | --- | --- |
-| **Windows (x64)** | `Magic-Download-Windows-v1.54-Setup.exe` | 一键自解压安装包，自动安装到 `%LOCALAPPDATA%\Magic Download`（无需管理员权限），升级自动迁移并保留本地配置与历史记录 |
+| **Windows (x64)** | `Magic-Download-Windows-v1.54-Setup.exe` | 标准 Windows 安装向导程序（Inno Setup 6），支持自定义安装路径、桌面/开始菜单快捷方式、系统「应用与功能」原生卸载，升级自动保留本地配置与历史记录 |
 | **Android 真机（推荐）** | `Magic-Download-Android-v1.54-arm64.apk` | 适用绝大多数现代安卓手机（仅含 `arm64-v8a`，体积更小） |
 | **Android 模拟器 / 全架构** | `Magic-Download-Android-v1.54-universal.apk` | 包含全架构二进制，兼容雷电 / MuMu / BlueStacks 等 `x86_64` 模拟器及所有安卓真机 |
 | **macOS** | 见 [MACOS-BUILD.md](MACOS-BUILD.md) | 支持通过 GitHub Actions 云端自动构建 Apple Silicon (`arm64`) 与 Intel (`x64`) `.dmg` / `.zip` |
