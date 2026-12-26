@@ -45,6 +45,11 @@ class DownloadRepository(
 
     suspend fun parseVideoInfo(url: String, settings: AppSettings): ParsedMediaInfo = withContext(Dispatchers.IO) {
         val effectiveProxy = resolveEffectiveProxy(settings)
+        if (DouyinTikTokDirectEngine.isDouyinUrl(url)) {
+            runCatching { DouyinTikTokDirectEngine.parseDouyinInfo(url, effectiveProxy) }
+                .getOrNull()
+                ?.let { return@withContext it }
+        }
         val isYoutube = url.contains("youtube.com", ignoreCase = true) || url.contains("youtu.be", ignoreCase = true)
         val req = YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
@@ -321,10 +326,39 @@ class DownloadRepository(
         }
 
         try {
+            // Fast native clean-stream path for Douyin videos (Evil0ctal DTK v5 style)
+            val canTryDouyinDirect = DouyinTikTokDirectEngine.isDouyinUrl(task.url) &&
+                task.mediaType == MediaType.VIDEO &&
+                !hasClip &&
+                task.subtitleMode == SubtitleMode.NONE
+            if (canTryDouyinDirect) {
+                val directDst = File(workDir, "$safeTitle [${task.id}].mp4")
+                val directOk = runCatching {
+                    DouyinTikTokDirectEngine.downloadTask(
+                        url = task.url,
+                        formatId = task.formatId,
+                        destFile = directDst,
+                        proxyUrl = effectiveProxy,
+                    ) { progress, speedBps, etaLabel ->
+                        onUpdate(progress, speedBps, etaLabel, TaskStatus.DOWNLOADING)
+                    }
+                }.isSuccess
+                if (directOk && directDst.exists() && directDst.length() > 0L) {
+                    return@withContext publishFileToDownloads(directDst, settings, task.mediaType, task.subFolder)
+                }
+                workDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+
+            val ytdlpFmt = if (task.formatId.startsWith("dtk-native:")) {
+                if (task.mediaType == MediaType.AUDIO) "bestaudio/best" else "bestvideo+bestaudio/best"
+            } else {
+                task.formatId
+            }
+
             try {
             try {
                 runAttempt(
-                    formatExpr = task.formatId,
+                    formatExpr = ytdlpFmt,
                     useCookies = hasCookies,
                     extraYoutubeClients = null,
                     allowRemuxVideo = !task.needsMerge,
@@ -377,7 +411,7 @@ class DownloadRepository(
                     workDir.listFiles()?.forEach { it.deleteRecursively() }
                     try {
                         runAttempt(
-                            formatExpr = task.formatId,
+                            formatExpr = ytdlpFmt,
                             useCookies = hasCookies,
                             extraYoutubeClients = if (isYoutube) "android_vr,android,web" else null,
                             allowRemuxVideo = !task.needsMerge,

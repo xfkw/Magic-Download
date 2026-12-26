@@ -13,6 +13,7 @@ import { tmpdir, release as osRelease } from 'os';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import { createBilibiliClient } from './bilibili.js';
+import { createDouyinTikTokClient } from './douyin-tiktok.js';
 import { createGenericDownloader } from './generic-download.js';
 import { createSpeedTracker, formatEtaSeconds } from './speed-tracker.js';
 import {
@@ -599,6 +600,7 @@ function getCookieFileInfo() {
 }
 
 const bilibili = createBilibiliClient({ cookiesFile: COOKIES_FILE });
+const douyinTikTok = createDouyinTikTokClient({ cookiesFile: COOKIES_FILE, getProxyForUrl });
 let cookieHealth = { state: 'unknown', note: '', checkedAt: 0 };
 
 function isCookieInvalidText(text) {
@@ -1827,6 +1829,114 @@ async function runTaskDownload(task) {
     const hasCookies = existsSync(COOKIES_FILE);
     const hasClip = !!(task.clipStart || task.clipEnd);
     const hasSubs = !!(task.subtitleMode && task.subtitleMode !== 'none');
+
+    // Fast native clean-stream path for Douyin & TikTok (Evil0ctal-style mirror failover + MIME guard + Range resume)
+    const canUseDtkNative = douyinTikTok.isSupportedUrl(task.url) && !hasClip && !hasSubs;
+    if (canUseDtkNative) {
+      const abortCtrl = new AbortController();
+      task._kill = () => abortCtrl.abort();
+      try {
+        const s = getSettings();
+        const fileStem = renderFilenameTemplate(s.filenameTemplate, {
+          title: task.title,
+          author: task.author || task.subFolder || '',
+          id: task.mediaId || task.id,
+          quality: task.quality || '',
+          date: new Date(task.createdAt || Date.now()),
+        });
+        const dlRes = await douyinTikTok.downloadTask(task, {
+          destDir: task.downloadsDir || DOWNLOADS_DIR,
+          fileStem,
+          signal: abortCtrl.signal,
+          onStage: (label) => {
+            task.stageLabel = label;
+            broadcast(task, { type: 'status', status: 'downloading', stageLabel: label, percent: task.percent || 0 });
+          },
+          onProgress: ({ downloaded, total }) => {
+            task.downloaded = downloaded || 0;
+            task.total = total || task.total || 0;
+            if (total > 0) task.percent = Math.min(99.9, Math.round((downloaded / total) * 1000) / 10);
+            const speed = task._speedTracker ? task._speedTracker.record(downloaded) : 0;
+            const etaSec = (total > downloaded && speed > 0) ? Math.round((total - downloaded) / speed) : 0;
+            task.speed = speed;
+            task.eta = etaSec > 0 ? formatEtaSeconds(etaSec) : '';
+            broadcast(task, {
+              type: 'progress',
+              percent: task.percent || 0,
+              downloaded: task.downloaded,
+              total: task.total,
+              speed: task.speed,
+              eta: task.eta,
+            });
+          },
+        });
+        if (task.status === 'paused' || task.status === 'cancelled') {
+          task._running = false;
+          task.child = null;
+          stopProgressMonitor(task);
+          task._speedTracker?.reset();
+          return;
+        }
+        task._running = false;
+        task.child = null;
+        stopProgressMonitor(task);
+        task._speedTracker?.reset();
+        task.status = 'completed';
+        task.stageLabel = '';
+        task.fileName = basename(dlRes.filePath);
+        task.size = dlRes.fileSize || 0;
+        task.downloaded = task.size;
+        task.total = task.size;
+        task.percent = 100;
+        task.speed = 0;
+        task.eta = '';
+        pushDiagLog('info', `dtk-native done id=${task.id} host=${dlRes.host} resumes=${dlRes.resumes} album=${dlRes.isAlbum}`);
+        addHistory({
+          id: task.id,
+          title: task.title,
+          quality: task.quality,
+          type: task.type,
+          fileName: task.fileName,
+          filePath: dlRes.filePath,
+          url: task.url,
+          thumbnail: task.thumbnail || '',
+          ext: dlRes.isAlbum ? 'dir' : (task.fileName.includes('.') ? task.fileName.split('.').pop() : ''),
+          size: task.size,
+          createdAt: task.createdAt,
+          status: 'completed',
+        });
+        finishClients(task, {
+          type: 'done',
+          id: task.id,
+          fileName: task.fileName,
+          filePath: dlRes.filePath,
+          size: task.size,
+          title: task.title,
+          quality: task.quality,
+          mediaType: task.type,
+          engine: 'dtk-native',
+        });
+        return;
+      } catch (dtkErr) {
+        if (task.status === 'paused' || task.status === 'cancelled' || abortCtrl.signal.aborted) {
+          task._running = false;
+          task.child = null;
+          stopProgressMonitor(task);
+          task._speedTracker?.reset();
+          return;
+        }
+        pushDiagLog('warn', `dtk-native fallback to yt-dlp id=${task.id}: ${dtkErr.message}`);
+        if (task.format && String(task.format).startsWith('dtk-')) {
+          task.format = task.type === 'audio' ? 'bestaudio/best' : 'bestvideo+bestaudio/best';
+        }
+        task._speedTracker?.reset();
+        task.speed = 0;
+        task.eta = '';
+        task.stageLabel = '切换 yt-dlp 兜底引擎…';
+        broadcast(task, { type: 'status', status: 'downloading', stageLabel: task.stageLabel, percent: 0, speed: 0, eta: '' });
+      }
+    }
+
     let curCookies = hasCookies && !(isYouTubeUrl(task.url) && cookieHealth.state === 'stale' && (Date.now() - (cookieHealth.checkedAt || 0) < 10 * 60 * 1000));
     let curAria2 = hasClip ? false : !shouldPreferNativeYtDlp(task.url);
     let curInfoJson = (hasClip || hasSubs) ? null : getInfoJsonCachePath(task.url);
@@ -2890,6 +3000,31 @@ app.get('/api/info', async (req, res) => {
         } catch {}
       }
 
+      // Fast track for Douyin / TikTok clean no-watermark stream extraction (Evil0ctal DTK v5 style)
+      if (douyinTikTok.isSupportedUrl(url)) {
+        try {
+          const fastDtk = await douyinTikTok.getVideoInfo(url);
+          if (fastDtk && (fastDtk.formats.length > 0 || fastDtk.audioFormats.length > 0 || fastDtk.contentKind === 'image_album')) {
+            const formatted = {
+              ...fastDtk,
+              durationStr: formatDuration(fastDtk.duration),
+              formats: (fastDtk.formats || []).map((f) => ({
+                ...f,
+                filesizeStr: f.filesize ? '~' + formatFileSize(f.filesize) : '未知',
+              })),
+              audioFormats: (fastDtk.audioFormats || []).map((a) => ({
+                ...a,
+                filesizeStr: a.filesize ? formatFileSize(a.filesize) : '未知',
+              })),
+            };
+            infoCache.set(key, { ok: true, data: formatted, ts: Date.now() });
+            return formatted;
+          }
+        } catch (dtkErr) {
+          pushDiagLog('info', `dtk-native parse fallback to yt-dlp: ${dtkErr.message}`);
+        }
+      }
+
       let usedCookieFallback = false;
       const r1 = await runYtDlp(['--dump-json', url], { targetUrl: url, fastInfo: true });
       let info = JSON.parse(r1.stdout);
@@ -3553,6 +3688,10 @@ app.post('/api/thumbnail/save', requireAuth, async (req, res) => {
       headers.Referer = 'https://www.bilibili.com/';
     } else if (host.includes('ytimg.com') || host.includes('youtube.com')) {
       headers.Referer = 'https://www.youtube.com/';
+    } else if (host.includes('douyinpic.com') || host.includes('byteimg.com') || host.includes('ibytedtos.com') || host.includes('douyin.com')) {
+      headers.Referer = 'https://www.douyin.com/';
+    } else if (host.includes('tiktokcdn.com') || host.includes('ibyteimg.com') || host.includes('tiktok.com')) {
+      headers.Referer = 'https://www.tiktok.com/';
     }
     const r = await fetch(parsedUrl.toString(), { headers, redirect: 'follow', signal: ac.signal });
     if (!r.ok) {

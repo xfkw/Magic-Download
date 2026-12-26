@@ -2702,7 +2702,7 @@
   // ================= 关于软件（About）弹窗 =================
   const APP_META = window.ddAppMeta || {
     appName: 'Magic Download',
-    version: 'v1.50',
+    version: 'v1.51',
     platform: 'Windows',
     languagesDisplay: '简体中文 / English / 日本語 / 한국어',
     updateChannel: 'GitHub Releases',

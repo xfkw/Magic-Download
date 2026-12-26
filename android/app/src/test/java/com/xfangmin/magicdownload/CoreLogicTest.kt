@@ -10,6 +10,7 @@ import com.xfangmin.magicdownload.data.TaskStatus
 import com.xfangmin.magicdownload.engine.AppUpdater
 import com.xfangmin.magicdownload.engine.CloudCookieSync
 import com.xfangmin.magicdownload.engine.DownloadRepository
+import com.xfangmin.magicdownload.engine.DouyinTikTokDirectEngine
 import com.xfangmin.magicdownload.engine.ReleaseAsset
 import com.xfangmin.magicdownload.engine.SpeedSmoother
 import com.xfangmin.magicdownload.engine.YtDlpUpdater
@@ -244,5 +245,63 @@ class CoreLogicTest {
         assertTrue(DownloadRepository.isTransientNetworkError("HTTP Error 429: Too Many Requests"))
         assertTrue(DownloadRepository.isTransientNetworkError("Read timed out"))
         assertFalse(DownloadRepository.isTransientNetworkError("Video unavailable"))
+    }
+
+    @Test
+    fun `douyin direct engine validates urls extracts ids and normalizes playwm`() {
+        assertTrue(DouyinTikTokDirectEngine.isDouyinUrl("复制打开抖音 https://v.douyin.com/abc123XY/"))
+        assertFalse(DouyinTikTokDirectEngine.isDouyinUrl("https://www.youtube.com/watch?v=abc"))
+        assertEquals(
+            "7388123456789012345",
+            DouyinTikTokDirectEngine.extractDouyinItemId("https://www.douyin.com/video/7388123456789012345")
+        )
+        assertEquals(
+            "7388123456789012346",
+            DouyinTikTokDirectEngine.extractDouyinItemId("https://www.iesdouyin.com/share/note/7388123456789012346/?region=CN")
+        )
+        assertEquals(
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=v1&watermark=0",
+            DouyinTikTokDirectEngine.normalizeNoWatermarkUrl("https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v1&watermark=1")
+        )
+        assertTrue(DouyinTikTokDirectEngine.isAllowedDomain("v3-web.douyinvod.com", DouyinTikTokDirectEngine.MEDIA_CDN_DOMAINS))
+        assertFalse(DouyinTikTokDirectEngine.isAllowedDomain("evil.example.org", DouyinTikTokDirectEngine.MEDIA_CDN_DOMAINS))
+    }
+
+    @Test
+    fun `douyin direct engine parses router data and selects clean mirrors`() {
+        val html = """
+            <html><script>window._ROUTER_DATA = {
+              "loaderData": {
+                "video_(id)/page": {
+                  "videoInfoRes": {
+                    "item_list": [{
+                      "aweme_id": "7388000111222333444",
+                      "desc": "测试抖音无水印解析",
+                      "author": {"nickname": "测试作者"},
+                      "video": {
+                        "width": 1080,
+                        "height": 1920,
+                        "duration": 15200,
+                        "play_addr": {"width": 720, "height": 1280, "data_size": 1000, "url_list": ["https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v1&watermark=1"]},
+                        "bit_rate": [{
+                          "bit_rate": 2200000,
+                          "play_addr": {"width": 1080, "height": 1920, "data_size": 2000, "url_list": ["https://v3-web.douyinvod.com/1080p.mp4"]}
+                        }]
+                      }
+                    }]
+                  }
+                }
+              }
+            };</script></html>
+        """.trimIndent()
+        val plan = DouyinTikTokDirectEngine.parseRouterDataJson(html)
+        assertEquals("7388000111222333444", plan.id)
+        assertEquals("1080p", plan.streams.first().quality)
+        assertEquals("dtk-native:0", plan.streams.first().formatId)
+        assertEquals("https://v3-web.douyinvod.com/1080p.mp4", plan.streams.first().mirrors.first())
+        assertEquals(
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=v1&watermark=0",
+            plan.streams[1].mirrors.first()
+        )
     }
 }

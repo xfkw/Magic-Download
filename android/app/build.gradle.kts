@@ -39,8 +39,8 @@ android {
         applicationId = "com.xfangmin.magicdownload"
         minSdk = 24
         targetSdk = 34
-        versionCode = 150
-        versionName = "1.50"
+        versionCode = 151
+        versionName = "1.51"
         buildConfigField("String", "DEFAULT_CLOUD_SYNC_URL", escapeBuildConfigStr(defaultCloudSyncUrl))
         buildConfigField("String", "DEFAULT_CLOUD_SYNC_TOKEN", escapeBuildConfigStr(defaultCloudSyncToken))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -135,5 +135,6 @@ dependencies {
     implementation("io.github.junkfood02.youtubedl-android:aria2c:$youtubedlAndroid")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
