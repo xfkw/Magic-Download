@@ -76,6 +76,40 @@ export function extractFirstUrl(text) {
   return m[0].replace(/[.,;:!?)\]]+$/, '');
 }
 
+export function isPrivateOrLoopbackHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!h) return true;
+  if (h === 'localhost' || h.endsWith('.local') || h === '0.0.0.0' || h === '::1') return true;
+  if (h.startsWith('::ffff:')) {
+    return isPrivateOrLoopbackHost(h.slice('::ffff:'.length));
+  }
+  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    return false;
+  }
+  if (h.includes(':')) {
+    if (h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
+  }
+  return false;
+}
+
+export function canonicalizeFallbackUrl(rawUrl) {
+  const clean = extractFirstUrl(rawUrl);
+  if (!clean) return String(rawUrl || '');
+  if (isDouyinUrl(clean)) {
+    const dyId = extractDouyinItemId(clean);
+    if (dyId && !/\/(?:video|note)\/\d{6,}/.test(clean)) {
+      return `https://www.douyin.com/video/${dyId}`;
+    }
+  }
+  return clean;
+}
+
 export function hostMatchesDomains(hostname, domains) {
   const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
   if (!h) return false;
@@ -829,7 +863,7 @@ function buildMediaHeaders(targetUrl, { userAgent, referer, cookies, extra = {} 
 }
 
 async function openMediaWithRedirects(initialUrl, {
-  allowedDomains,
+  allowedDomains = null,
   maxRedirects = MAX_REDIRECTS,
   userAgent,
   referer,
@@ -845,8 +879,12 @@ async function openMediaWithRedirects(initialUrl, {
     if (u.protocol !== 'https:' && u.protocol !== 'http:') {
       throw new Error(`disallowed scheme: ${u.protocol}`);
     }
-    if (!hostMatchesDomains(u.hostname, allowedDomains)) {
-      throw new Error(`disallowed media host: ${u.hostname}`);
+    if (Array.isArray(allowedDomains) && allowedDomains.length > 0) {
+      if (!hostMatchesDomains(u.hostname, allowedDomains)) {
+        throw new Error(`disallowed media host: ${u.hostname}`);
+      }
+    } else if (isPrivateOrLoopbackHost(u.hostname)) {
+      throw new Error(`disallowed private media host: ${u.hostname}`);
     }
     const headers = buildMediaHeaders(current, { userAgent, referer, cookies, extra: extraHeaders });
     const res = await httpRequestOnce(current, { headers, proxyUrl, timeoutMs, signal });
@@ -880,7 +918,7 @@ export async function downloadFromMirrors({
   proxyUrl = '',
   timeoutMs = 25000,
   signal,
-  allowedDomains = MEDIA_CDN_DOMAINS,
+  allowedDomains = null,
   onProgress,
 }) {
   const list = uniqueCleanUrls(mirrors);

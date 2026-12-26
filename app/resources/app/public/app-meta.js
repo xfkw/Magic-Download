@@ -9,8 +9,8 @@
 
   const meta = Object.freeze({
     appName: 'Magic Download',
-    version: 'v1.51',
-    versionRaw: '1.51',
+    version: 'v1.52',
+    versionRaw: '1.52',
     platform: DETECTED_PLATFORM,
     languagesDisplay: '简体中文 / English / 日本語 / 한국어',
     updateChannel: 'GitHub Releases',

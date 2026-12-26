@@ -13,7 +13,7 @@ import { tmpdir, release as osRelease } from 'os';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import { createBilibiliClient } from './bilibili.js';
-import { createDouyinTikTokClient } from './douyin-tiktok.js';
+import { createDouyinTikTokClient, canonicalizeFallbackUrl } from './douyin-tiktok.js';
 import { createGenericDownloader } from './generic-download.js';
 import { createSpeedTracker, formatEtaSeconds } from './speed-tracker.js';
 import {
@@ -1926,6 +1926,7 @@ async function runTaskDownload(task) {
           return;
         }
         pushDiagLog('warn', `dtk-native fallback to yt-dlp id=${task.id}: ${dtkErr.message}`);
+        task.url = canonicalizeFallbackUrl(task.url);
         if (task.format && String(task.format).startsWith('dtk-')) {
           task.format = task.type === 'audio' ? 'bestaudio/best' : 'bestvideo+bestaudio/best';
         }
@@ -4285,6 +4286,39 @@ app.get('/api/app/check-update', async (_req, res) => {
           canAutoInstall: Boolean(synth.downloadUrl),
         });
       }
+    } catch {}
+  }
+
+  // Fallback via jsDelivr CDN (works without proxy in China and bypasses GitHub API rate limits)
+  const cdnPkgUrls = [
+    { url: 'https://cdn.jsdelivr.net/gh/xfkw/Magic-Download@main/app/resources/app/package.json', proxy: '' },
+    { url: 'https://fastly.jsdelivr.net/gh/xfkw/Magic-Download@main/app/resources/app/package.json', proxy: '' },
+  ];
+  if (proxy) {
+    cdnPkgUrls.push({ url: 'https://cdn.jsdelivr.net/gh/xfkw/Magic-Download@main/app/resources/app/package.json', proxy });
+  }
+  for (const cand of cdnPkgUrls) {
+    try {
+      const body = await curlText(cand.url, { proxy: cand.proxy, timeoutMs: 7000, headers: { 'User-Agent': `Magic-Download/${currentRaw}` } });
+      const pkg = JSON.parse(body);
+      const rawVer = String(pkg?.displayVersion || pkg?.version || '').trim();
+      if (!rawVer) continue;
+      const latestVersion = /^v/i.test(rawVer) ? rawVer : `v${rawVer}`;
+      const hasUpdate = compareSemverish(latestVersion, currentRaw) > 0;
+      const synth = buildSynthesizedDesktopAsset(latestVersion);
+      return res.json({
+        ok: true,
+        currentVersion,
+        latestVersion,
+        hasUpdate,
+        releaseUrl: `https://github.com/xfkw/Magic-Download/releases/tag/${latestVersion}`,
+        publishedAt: '',
+        releaseNotes: '',
+        assetName: synth.assetName,
+        assetSize: 0,
+        downloadUrl: synth.downloadUrl,
+        canAutoInstall: Boolean(synth.downloadUrl),
+      });
     } catch {}
   }
 

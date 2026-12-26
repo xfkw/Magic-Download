@@ -95,6 +95,39 @@ object DouyinTikTokDirectEngine {
         }
     }
 
+    fun isPrivateOrLoopbackHost(host: String?): Boolean {
+        val h = host?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]")?.removeSuffix(".")
+            ?: return true
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".local") || h == "0.0.0.0" || h == "::1") {
+            return true
+        }
+        if (h.startsWith("::ffff:")) {
+            return isPrivateOrLoopbackHost(h.removePrefix("::ffff:"))
+        }
+        val v4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(h)
+        if (v4 != null) {
+            val a = v4.groupValues[1].toIntOrNull() ?: return true
+            val b = v4.groupValues[2].toIntOrNull() ?: return true
+            return a == 127 || a == 10 || a == 0 ||
+                (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168)
+        }
+        if (h.contains(':')) {
+            return h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")
+        }
+        return false
+    }
+
+    fun canonicalizeFallbackUrl(rawUrl: String): String {
+        val clean = extractFirstUrl(rawUrl) ?: return rawUrl
+        val id = extractDouyinItemId(clean)
+        if (id != null && isDouyinUrl(clean) && !Regex("""/(?:video|note)/\d{6,}""").containsMatchIn(clean)) {
+            return "https://www.douyin.com/video/$id"
+        }
+        return clean
+    }
+
     fun extractFirstUrl(text: String): String? {
         val m = Regex("""https?://[^\s<>"'`，。！？；：、（）【】《》]+""", RegexOption.IGNORE_CASE).find(text)
             ?: return null
@@ -472,14 +505,18 @@ object DouyinTikTokDirectEngine {
         initialUrl: String,
         referer: String,
         proxy: Proxy,
-        allowedDomains: Set<String>,
+        allowedDomains: Set<String>?,
         extraHeaders: Map<String, String> = emptyMap(),
     ): Pair<HttpURLConnection, String> {
         var current = initialUrl
         for (hop in 0..MAX_REDIRECTS) {
             val u = URL(current)
             require(u.protocol == "http" || u.protocol == "https") { "Disallowed scheme: ${u.protocol}" }
-            require(isAllowedDomain(u.host, allowedDomains)) { "Disallowed media host: ${u.host}" }
+            if (allowedDomains != null && allowedDomains.isNotEmpty()) {
+                require(isAllowedDomain(u.host, allowedDomains)) { "Disallowed media host: ${u.host}" }
+            } else {
+                require(!isPrivateOrLoopbackHost(u.host)) { "Disallowed private media host: ${u.host}" }
+            }
             val headers = mutableMapOf(
                 "Accept" to "*/*",
                 "Accept-Encoding" to "identity",
@@ -506,7 +543,7 @@ object DouyinTikTokDirectEngine {
         destFile: File,
         referer: String = DOUYIN_REFERER,
         proxyUrl: String = "",
-        allowedDomains: Set<String> = MEDIA_CDN_DOMAINS,
+        allowedDomains: Set<String>? = null,
         onProgress: ((downloaded: Long, total: Long) -> Unit)? = null,
     ): TransferResult {
         require(mirrors.isNotEmpty()) { "No media mirrors provided" }

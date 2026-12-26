@@ -294,9 +294,10 @@ class DownloadRepository(
             useCookies: Boolean,
             extraYoutubeClients: String?,
             allowRemuxVideo: Boolean,
+            targetTask: DownloadTask = task,
         ) {
             val req = buildDownloadRequest(
-                task = task,
+                task = targetTask,
                 settings = settings,
                 effectiveProxy = effectiveProxy,
                 template = template,
@@ -354,6 +355,12 @@ class DownloadRepository(
             } else {
                 task.formatId
             }
+            val effectiveUrl = if (DouyinTikTokDirectEngine.isDouyinUrl(task.url)) {
+                DouyinTikTokDirectEngine.canonicalizeFallbackUrl(task.url)
+            } else {
+                task.url
+            }
+            val fallbackTask = if (effectiveUrl != task.url) task.copy(url = effectiveUrl) else task
 
             try {
             try {
@@ -362,6 +369,7 @@ class DownloadRepository(
                     useCookies = hasCookies,
                     extraYoutubeClients = null,
                     allowRemuxVideo = !task.needsMerge,
+                    targetTask = fallbackTask,
                 )
             } catch (firstErr: Throwable) {
                 val errMsg = firstErr.message.orEmpty().lowercase()

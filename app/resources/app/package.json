@@ -1,8 +1,8 @@
 {
   "name": "magic-download",
   "productName": "Magic Download",
-  "version": "1.51.0",
-  "displayVersion": "1.51",
+  "version": "1.52.0",
+  "displayVersion": "1.52",
   "description": "Magic Download 魔法下载器 — 免费多线程视频下载工具（YouTube + B站 + 任意直链），支持 Apple 液态玻璃界面与四语切换",
   "homepage": "https://github.com/xfkw/Magic-Download#readme",
   "repository": {

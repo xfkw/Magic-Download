@@ -31,11 +31,28 @@ object AppUpdater {
     private const val REPO = "xfkw/Magic-Download"
     private const val API_LATEST = "https://api.github.com/repos/$REPO/releases/latest"
     private const val WEB_LATEST = "https://github.com/$REPO/releases/latest"
+    private const val ATOM_RELEASES = "https://github.com/$REPO/releases.atom"
+    private const val JSDELIVR_PKG = "https://cdn.jsdelivr.net/gh/$REPO@main/app/resources/app/package.json"
+    private const val FASTLY_JSDELIVR_PKG = "https://fastly.jsdelivr.net/gh/$REPO@main/app/resources/app/package.json"
     const val RELEASES_PAGE = "https://github.com/$REPO/releases"
     private const val GH_PROXY_PREFIX = "https://gh-proxy.com/"
     private const val GH_FAST_PREFIX = "https://ghfast.top/"
 
     private val TAG_FROM_URL_REGEX = Regex("""/releases/tag/(v?[\d.]+)""", RegexOption.IGNORE_CASE)
+
+    fun parseAtomLatestTag(xml: String): String? {
+        val m = TAG_FROM_URL_REGEX.find(xml) ?: return null
+        val raw = m.groupValues.getOrNull(1)?.trim().orEmpty()
+        return if (raw.isNotEmpty()) normalizeTag(raw) else null
+    }
+
+    fun parsePackageJsonVersion(json: String): String? {
+        return runCatching {
+            val obj = JSONObject(json)
+            val raw = obj.optString("displayVersion", "").ifBlank { obj.optString("version", "") }.trim()
+            if (raw.isNotEmpty()) normalizeTag(raw) else null
+        }.getOrNull()
+    }
 
     fun compareVersions(a: String?, b: String?): Int {
         val segs: (String?) -> List<Int> = { raw ->
@@ -159,11 +176,10 @@ object AppUpdater {
             }
         }
 
-        // Fallback via /releases/latest redirect (bypasses GitHub REST API rate limits)
+        // Fallback via /releases/latest GET redirect (bypasses GitHub REST API rate limits)
         val redirectCandidates = buildList {
             YtDlpUpdater.parseJavaProxy(effectiveProxy)?.let { add(WEB_LATEST to it) }
             add(WEB_LATEST to Proxy.NO_PROXY)
-            add("${GH_PROXY_PREFIX}$WEB_LATEST" to Proxy.NO_PROXY)
         }
         for ((urlStr, px) in redirectCandidates) {
             try {
@@ -187,6 +203,59 @@ object AppUpdater {
             } catch (t: Throwable) {
                 lastError = t.message ?: t.javaClass.simpleName
                 Log.w("MagicDownload", "checkLatestRelease redirect failed: $lastError")
+            }
+        }
+
+        // Fallback via releases.atom (no API rate limit)
+        for (px in proxies) {
+            try {
+                val xml = httpGetText(ATOM_RELEASES, px)
+                val latestTag = parseAtomLatestTag(xml)
+                if (!latestTag.isNullOrEmpty()) {
+                    val synth = synthesizeApkAsset(latestTag, supportedAbis)
+                    return AppReleaseInfo(
+                        currentVersion = currentNormalized,
+                        latestVersion = latestTag,
+                        hasUpdate = compareVersions(latestTag, currentNormalized) > 0,
+                        releaseUrl = "https://github.com/$REPO/releases/tag/$latestTag",
+                        releaseNotes = "",
+                        assetName = synth.name,
+                        assetSize = 0L,
+                        downloadUrl = synth.downloadUrl,
+                    )
+                }
+            } catch (t: Throwable) {
+                lastError = t.message ?: t.javaClass.simpleName
+                Log.w("MagicDownload", "checkLatestRelease atom failed: $lastError")
+            }
+        }
+
+        // Fallback via jsDelivr CDN (works in China without VPN and avoids GitHub API limits)
+        val cdnCandidates = buildList {
+            add(JSDELIVR_PKG to Proxy.NO_PROXY)
+            add(FASTLY_JSDELIVR_PKG to Proxy.NO_PROXY)
+            YtDlpUpdater.parseJavaProxy(effectiveProxy)?.let { add(JSDELIVR_PKG to it) }
+        }
+        for ((urlStr, px) in cdnCandidates) {
+            try {
+                val json = httpGetText(urlStr, px)
+                val latestTag = parsePackageJsonVersion(json)
+                if (!latestTag.isNullOrEmpty()) {
+                    val synth = synthesizeApkAsset(latestTag, supportedAbis)
+                    return AppReleaseInfo(
+                        currentVersion = currentNormalized,
+                        latestVersion = latestTag,
+                        hasUpdate = compareVersions(latestTag, currentNormalized) > 0,
+                        releaseUrl = "https://github.com/$REPO/releases/tag/$latestTag",
+                        releaseNotes = "",
+                        assetName = synth.name,
+                        assetSize = 0L,
+                        downloadUrl = synth.downloadUrl,
+                    )
+                }
+            } catch (t: Throwable) {
+                lastError = t.message ?: t.javaClass.simpleName
+                Log.w("MagicDownload", "checkLatestRelease jsDelivr failed: $lastError")
             }
         }
 
@@ -268,7 +337,7 @@ object AppUpdater {
             connectTimeout = 8_000
             readTimeout = 10_000
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "MagicDownload-Android/1.49")
+            setRequestProperty("User-Agent", "MagicDownload-Android/1.52")
         }
         return try {
             val code = conn.responseCode
@@ -284,10 +353,10 @@ object AppUpdater {
         for (hop in 0 until 6) {
             val conn = (URL(current).openConnection(proxy) as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                requestMethod = "HEAD"
+                requestMethod = "GET"
                 connectTimeout = 8_000
                 readTimeout = 10_000
-                setRequestProperty("User-Agent", "MagicDownload-Android/1.49")
+                setRequestProperty("User-Agent", "MagicDownload-Android/1.52")
             }
             try {
                 val code = conn.responseCode
@@ -319,7 +388,7 @@ object AppUpdater {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 60_000
-                setRequestProperty("User-Agent", "MagicDownload-Android/1.49")
+                setRequestProperty("User-Agent", "MagicDownload-Android/1.52")
                 setRequestProperty("Accept", "application/octet-stream,*/*")
             }
             try {

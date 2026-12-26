@@ -304,4 +304,26 @@ class CoreLogicTest {
             plan.streams[1].mirrors.first()
         )
     }
+
+    @Test
+    fun `douyin direct engine blocks private hosts and canonicalizes modal_id fallback`() {
+        assertTrue(DouyinTikTokDirectEngine.isPrivateOrLoopbackHost("127.0.0.1"))
+        assertTrue(DouyinTikTokDirectEngine.isPrivateOrLoopbackHost("192.168.1.1"))
+        assertTrue(DouyinTikTokDirectEngine.isPrivateOrLoopbackHost("10.0.0.2"))
+        assertTrue(DouyinTikTokDirectEngine.isPrivateOrLoopbackHost("localhost"))
+        assertFalse(DouyinTikTokDirectEngine.isPrivateOrLoopbackHost("tlhzpf7css3qz.v1d.pkoplink.com"))
+        assertEquals(
+            "https://www.douyin.com/video/7706109260941233418",
+            DouyinTikTokDirectEngine.canonicalizeFallbackUrl("https://www.douyin.com/jingxuan?modal_id=7706109260941233418")
+        )
+    }
+
+    @Test
+    fun `app updater parses atom feed and jsdelivr package json versions`() {
+        val atom = """<feed><entry><link href="https://github.com/xfkw/Magic-Download/releases/tag/v1.52"/></entry></feed>"""
+        assertEquals("v1.52", AppUpdater.parseAtomLatestTag(atom))
+        assertEquals("v1.52", AppUpdater.parsePackageJsonVersion("""{"version":"1.52.0","displayVersion":"1.52"}"""))
+        assertEquals("v1.52.0", AppUpdater.parsePackageJsonVersion("""{"version":"1.52.0"}"""))
+        assertNull(AppUpdater.parseAtomLatestTag("<feed/>"))
+    }
 }

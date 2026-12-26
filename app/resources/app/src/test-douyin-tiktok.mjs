@@ -6,6 +6,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   extractFirstUrl,
+  isPrivateOrLoopbackHost,
+  canonicalizeFallbackUrl,
   isDouyinUrl,
   isTikTokUrl,
   isDouyinOrTikTokUrl,
@@ -40,6 +42,20 @@ assert.strictEqual(extractTikTokItemId('https://www.tiktok.com/@user/photo/74012
 assert.strictEqual(
   normalizeNoWatermarkUrl('https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v0300&watermark=1'),
   'https://aweme.snssdk.com/aweme/v1/play/?video_id=v0300&watermark=0'
+);
+
+// 1b. Private/loopback guard & canonical fallback URL
+assert.strictEqual(isPrivateOrLoopbackHost('127.0.0.1'), true);
+assert.strictEqual(isPrivateOrLoopbackHost('192.168.1.10'), true);
+assert.strictEqual(isPrivateOrLoopbackHost('10.0.0.1'), true);
+assert.strictEqual(isPrivateOrLoopbackHost('169.254.169.254'), true);
+assert.strictEqual(isPrivateOrLoopbackHost('localhost'), true);
+assert.strictEqual(isPrivateOrLoopbackHost('::1'), true);
+assert.strictEqual(isPrivateOrLoopbackHost('tlhzpf7css3qz.v1d.pkoplink.com'), false);
+assert.strictEqual(isPrivateOrLoopbackHost('v3-web.douyinvod.com'), false);
+assert.strictEqual(
+  canonicalizeFallbackUrl('https://www.douyin.com/jingxuan?modal_id=7706109260941233418'),
+  'https://www.douyin.com/video/7706109260941233418'
 );
 
 // 2. Risk-control classifier
